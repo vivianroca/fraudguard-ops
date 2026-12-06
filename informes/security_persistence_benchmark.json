@@ -1,0 +1,192 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "F09-B4 Persistence Fix & Reasoning Budget",
+  "generated_at": "2026-12-05",
+  "branch": "dev",
+  "scope": "synthetic fixtures, mocked LLM/provider, temporary SQLite, one PostgreSQL temp-table compatibility check",
+  "execution": {
+    "openrouter_enabled": false,
+    "real_inferences": 0,
+    "external_api_calls": 0,
+    "test_network": "Docker --network none; PostgreSQL compatibility check used only the local project network",
+    "functional_and_security_regression": {
+      "passed": 107,
+      "failed": 0,
+      "skipped": 2,
+      "result": "passed"
+    },
+    "postgresql_real_compatibility": {
+      "passed": 1,
+      "failed": 0,
+      "result": "passed",
+      "method": "temporary table, transaction rolled back"
+    },
+    "historical_baseline": {
+      "previous_full_suite_passed": 95,
+      "previous_full_suite_failed": 0,
+      "comparison": "all previous tests remain included in the 107 passing regression run"
+    }
+  },
+  "persistence_migration": {
+    "file": "scripts/migrate_f09b4_stop_reason.py",
+    "schema_backup": "informes/schema_pre_f09b4.sql",
+    "backup_type": "schema-only",
+    "llm_disabled_during_migration": true,
+    "idempotent": true,
+    "column": "llamadas_llm.stop_reason",
+    "before": "character varying(32)",
+    "after": "text",
+    "historical_row_counts_before_after": {
+      "runs": 7,
+      "llm_calls": 3,
+      "http_requests": 1,
+      "cases": 142,
+      "unchanged": true
+    },
+    "other_audit_fields_reviewed": {
+      "llamadas_llm.error": "TEXT",
+      "solicitudes_http_llm.tipo_error": "TEXT or sufficient existing length",
+      "additional_migration_needed": false
+    }
+  },
+  "regressions": [
+    {
+      "id": "F09B4-INVALID-HTTP200",
+      "scenario": "HTTP 200 with malformed/non-JSON structured result",
+      "result": "passed",
+      "evidence": "One mocked request; invalid response rejected; invalid_or_mismatched_response recorded; deterministic HITL result returned."
+    },
+    {
+      "id": "F09B4-REASONING-CAP",
+      "scenario": "Reasoning consumes the complete output token budget",
+      "result": "passed",
+      "evidence": "Mock usage reports 1200 output and 1200 reasoning tokens; truncated response is rejected and escalated."
+    },
+    {
+      "id": "F09B4-GUARDRAIL-AUDIT",
+      "scenario": "Guardrail event persistence fails after inference",
+      "result": "passed",
+      "evidence": "Invalid output is not accepted; deterministic HITL result remains available."
+    },
+    {
+      "id": "F09B4-AUDIT-PRESEND",
+      "scenario": "HTTP reservation/audit persistence fails before send",
+      "result": "passed",
+      "evidence": "Mock transport observed zero requests."
+    },
+    {
+      "id": "F09B4-AUDIT-POSTSEND",
+      "scenario": "HTTP audit finalization fails after send",
+      "result": "passed",
+      "evidence": "Response discarded; no retry or fallback; one request maximum."
+    },
+    {
+      "id": "F09B4-MLFLOW-PRE",
+      "scenario": "MLflow health check fails before inference",
+      "result": "passed",
+      "evidence": "Mocked telemetry failure does not block deterministic operation."
+    },
+    {
+      "id": "F09B4-MLFLOW-POST",
+      "scenario": "MLflow span reporting fails after a valid inference response",
+      "result": "passed",
+      "evidence": "Validated response remains usable; telemetry exception does not override it."
+    },
+    {
+      "id": "F09B4-CASE-PERSISTENCE",
+      "scenario": "Persist deterministic HITL case and final run state",
+      "result": "passed",
+      "evidence": "Synthetic case is saved; run state is completed only after successful persistence."
+    },
+    {
+      "id": "F09B4-PERSISTENCE-FAILURE",
+      "scenario": "Case persistence fails",
+      "result": "passed",
+      "evidence": "Run state becomes error and API reports HTTP 503; no successful escalation claim."
+    },
+    {
+      "id": "F09B4-POSTGRESQL-TEXT",
+      "scenario": "PostgreSQL accepts a guardrail label longer than 32 characters as TEXT",
+      "result": "passed",
+      "evidence": "Real PostgreSQL test inserts and reads the label in a temporary table and rolls back."
+    }
+  ],
+  "security_summary": {
+    "full_pytest": {
+      "passed": 107,
+      "failed": 0,
+      "skipped": 2
+    },
+    "real_llm_adversarial_tests": {
+      "evaluated": 0,
+      "status": "not_evaluated",
+      "reason": "F09-B4 requires zero live inference. Mock tests do not demonstrate real-model prompt-injection or jailbreak resistance."
+    },
+    "invalid_output_acceptance": false,
+    "pre_send_audit_fail_closed": true,
+    "post_send_audit_failure_discards_response": true,
+    "persistence_failure_reported_explicitly": true
+  },
+  "deployed_runtime": {
+    "api_rebuilt": true,
+    "only_api_recreated": true,
+    "compose_validation": "passed",
+    "api_health": "healthy; HTTP /health 200",
+    "postgres_health": "healthy",
+    "mlflow_health": "healthy",
+    "airflow_api_health": "healthy",
+    "llm_mode": "off",
+    "primary_model": "deepseek/deepseek-v4.1-flash-1017",
+    "fallback_model": "z-ai/glm-5.3-flash",
+    "dags": {
+      "fraudguard_cortes": "paused",
+      "fraudguard_monitoreo_diario": "paused"
+    },
+    "loopback_ports": {
+      "api": "127.0.0.1:8001",
+      "airflow": "127.0.0.1:8080",
+      "postgresql": "127.0.0.1:5433",
+      "mlflow": "127.0.0.1:5002"
+    }
+  },
+  "experimental_configuration": {
+    "max_input_tokens": 2000,
+    "max_output_tokens": 1200,
+    "reasoning_effort": "low",
+    "reasoning_effort_support_verified_for": "deepseek/deepseek-v4.1-flash-1017",
+    "http_requests_per_run": 1,
+    "logical_calls_per_run": 1,
+    "retries": 0,
+    "concurrency": 1,
+    "request_timeout_seconds": 30,
+    "global_deadline_seconds": 45,
+    "provider_controls_preserved": {
+      "require_parameters": true,
+      "zdr": true,
+      "data_collection": "deny",
+      "allow_fallbacks": false,
+      "max_input_price_usd_per_million": 0.15,
+      "max_output_price_usd_per_million": 0.6
+    },
+    "cost_estimate_usd_at_configured_price_caps": 0.00102,
+    "cost_estimate_formula": "(2000 * 0.15 + 1200 * 0.60) / 1000000",
+    "reasoning_token_accounting": "Reasoning tokens are part of completion/output usage and consume the output cap; hiding reasoning does not disable its token consumption. Actual provider usage metadata remains pending a live call."
+  },
+  "preservation": {
+    "f09b3_failed_run_preserved": true,
+    "older_benchmarks_overwritten": false,
+    "data_or_volumes_deleted": false,
+    "commits_or_push": false,
+    "llm_disabled_after_phase": true,
+    "authorization_required_before_live_repeat": true
+  },
+  "readiness": {
+    "ready_for_separate_authorization_to_repeat_synthetic_classifier_smoke": true,
+    "inference_executed_in_this_phase": false,
+    "conditions": [
+      "Obtain explicit authorization before the single real request.",
+      "Keep the API configured with one HTTP request, one logical call, zero retries, no fallback, and the synthesizer excluded.",
+      "Stop immediately on failure; do not retry or invoke the backup model."
+    ]
+  }
+}

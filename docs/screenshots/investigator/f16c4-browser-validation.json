@@ -1,0 +1,181 @@
+{
+  "browser": "Google Chrome via Playwright",
+  "authenticated_ui": true,
+  "zoom_validation_method": "Effective CSS viewport equivalent; native browser zoom controls were not automated.",
+  "selected_run": true,
+  "single_case_selection": true,
+  "five_case_selection": true,
+  "full_execution_selection": true,
+  "one_unified_chat": true,
+  "mode_buttons_present": false,
+  "layouts": [
+    {
+      "viewport": "1280x800",
+      "zoom_equivalent_percent": 100,
+      "effective_css_viewport": "1280x800",
+      "answer_font_px": 16,
+      "no_vertical_overlap": true,
+      "overlaps": [],
+      "composer_inside_workspace": true,
+      "workspace_bottom": 727.25,
+      "composer_bottom": 726.25,
+      "viewport_height": 800,
+      "horizontal_overflow": false,
+      "content_visible_in_effective_viewport": true
+    },
+    {
+      "viewport": "1280x800",
+      "zoom_equivalent_percent": 110,
+      "effective_css_viewport": "1164x727",
+      "answer_font_px": 16,
+      "no_vertical_overlap": true,
+      "overlaps": [],
+      "composer_inside_workspace": true,
+      "workspace_bottom": 706.75,
+      "composer_bottom": 705.75,
+      "viewport_height": 727,
+      "horizontal_overflow": false,
+      "content_visible_in_effective_viewport": true
+    },
+    {
+      "viewport": "1280x800",
+      "zoom_equivalent_percent": 125,
+      "effective_css_viewport": "1024x640",
+      "answer_font_px": 16,
+      "no_vertical_overlap": true,
+      "overlaps": [],
+      "composer_inside_workspace": true,
+      "workspace_bottom": 614.75,
+      "composer_bottom": 613.75,
+      "viewport_height": 640,
+      "horizontal_overflow": false,
+      "content_visible_in_effective_viewport": true
+    },
+    {
+      "viewport": "1440x900",
+      "zoom_equivalent_percent": 100,
+      "effective_css_viewport": "1440x900",
+      "answer_font_px": 16,
+      "no_vertical_overlap": true,
+      "overlaps": [],
+      "composer_inside_workspace": true,
+      "workspace_bottom": 861.25,
+      "composer_bottom": 860.25,
+      "viewport_height": 900,
+      "horizontal_overflow": false,
+      "content_visible_in_effective_viewport": true
+    },
+    {
+      "viewport": "1440x900",
+      "zoom_equivalent_percent": 110,
+      "effective_css_viewport": "1309x818",
+      "answer_font_px": 16,
+      "no_vertical_overlap": true,
+      "overlaps": [],
+      "composer_inside_workspace": true,
+      "workspace_bottom": 699.25,
+      "composer_bottom": 698.25,
+      "viewport_height": 818,
+      "horizontal_overflow": false,
+      "content_visible_in_effective_viewport": true
+    },
+    {
+      "viewport": "1440x900",
+      "zoom_equivalent_percent": 125,
+      "effective_css_viewport": "1152x720",
+      "answer_font_px": 16,
+      "no_vertical_overlap": true,
+      "overlaps": [],
+      "composer_inside_workspace": true,
+      "workspace_bottom": 699.75,
+      "composer_bottom": 698.75,
+      "viewport_height": 720,
+      "horizontal_overflow": false,
+      "content_visible_in_effective_viewport": true
+    },
+    {
+      "viewport": "1920x1080",
+      "zoom_equivalent_percent": 100,
+      "effective_css_viewport": "1920x1080",
+      "answer_font_px": 16,
+      "no_vertical_overlap": true,
+      "overlaps": [],
+      "composer_inside_workspace": true,
+      "workspace_bottom": 1041.25,
+      "composer_bottom": 1040.25,
+      "viewport_height": 1080,
+      "horizontal_overflow": false,
+      "content_visible_in_effective_viewport": true
+    },
+    {
+      "viewport": "1920x1080",
+      "zoom_equivalent_percent": 110,
+      "effective_css_viewport": "1745x982",
+      "answer_font_px": 16,
+      "no_vertical_overlap": true,
+      "overlaps": [],
+      "composer_inside_workspace": true,
+      "workspace_bottom": 943.25,
+      "composer_bottom": 942.25,
+      "viewport_height": 982,
+      "horizontal_overflow": false,
+      "content_visible_in_effective_viewport": true
+    },
+    {
+      "viewport": "1920x1080",
+      "zoom_equivalent_percent": 125,
+      "effective_css_viewport": "1536x864",
+      "answer_font_px": 16,
+      "no_vertical_overlap": true,
+      "overlaps": [],
+      "composer_inside_workspace": true,
+      "workspace_bottom": 825.25,
+      "composer_bottom": 824.25,
+      "viewport_height": 864,
+      "horizontal_overflow": false,
+      "content_visible_in_effective_viewport": true
+    }
+  ],
+  "investigation_posts": 0,
+  "api_responses": [
+    {
+      "path": "/api/metricas",
+      "status": 200
+    },
+    {
+      "path": "/api/health",
+      "status": 200
+    },
+    {
+      "path": "/api/metricas",
+      "status": 200
+    },
+    {
+      "path": "/api/alertas",
+      "status": 200
+    },
+    {
+      "path": "/api/alertas",
+      "status": 200
+    },
+    {
+      "path": "/api/investigations/budget",
+      "status": 200
+    },
+    {
+      "path": "/api/alertas/5584a7720b46",
+      "status": 200
+    },
+    {
+      "path": "/api/investigations/availability",
+      "status": 200
+    }
+  ],
+  "page_errors": [],
+  "screenshots": [
+    "f16c4-single-case.png",
+    "f16c4-five-case-selection.png",
+    "f16c4-full-execution.png",
+    "f16c4-expanded-chat.png"
+  ]
+}

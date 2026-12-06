@@ -1,0 +1,22 @@
+{
+  "browser": "Google Chrome via Playwright",
+  "viewport": "1440x1100",
+  "authenticated_ui": true,
+  "run_and_case_loaded": true,
+  "case_alias": "CASE-0001",
+  "investigator_status": "OpenRouter credential not configured",
+  "sources": [
+    "Status · AVAILABLE",
+    "Case Evidence · AVAILABLE",
+    "Fraud Dna · SOURCE_UNAVAILABLE",
+    "Fraud Network · SOURCE_UNAVAILABLE",
+    "Fraud Memory · AVAILABLE"
+  ],
+  "source_reasons": [
+    "Fraud Dna\nNo prior Fraud DNA profile matches this case’s source, namespace, key version, and as-of time.",
+    "Fraud Network\nNo Fraud Network snapshot matches this case’s source lineage and as-of time."
+  ],
+  "composer_disabled_without_credential": true,
+  "inference_requests": 0,
+  "page_errors": []
+}

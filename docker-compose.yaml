@@ -1,10 +1,10 @@
-# FraudGuard Ops: triaje multiagente de alertas de fraude en producción.
+# FraudGuard Ops: prototipo multiagente de triaje de alertas de fraude.
 #
 #   cp .env.example .env            # credenciales locales (no se versionan)
 #   docker compose up -d --build
 #
-# API:     http://localhost:8000/docs
-# MLflow:  http://localhost:5000
+# API:     http://127.0.0.1:8001/docs
+# MLflow:  http://127.0.0.1:5002
 # Airflow: http://localhost:8080   (usuario admin, contraseña AIRFLOW_ADMIN_PASSWORD)
 #
 # Datos: ./data/{processed,reports} (IEEE-CIS procesado con fraudguard.data_prep). Si no existen,
@@ -27,7 +27,8 @@ x-airflow-comun: &airflow-comun
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:?definir en .env}:${AIRFLOW_DB_PASSWORD:?definir en .env}@airflow-db/airflow
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    # Instalaciones limpias requieren activación deliberada de los DAGs desde Airflow.
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?definir en .env}
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
@@ -37,6 +38,7 @@ x-airflow-comun: &airflow-comun
     AIRFLOW__CORE__PARALLELISM: "4"
     AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "30"
     FRAUDGUARD_API_URL: http://api:8000
+    FRAUDGUARD_API_TOKEN_AIRFLOW: ${FRAUDGUARD_API_TOKEN_AIRFLOW:?definir token de servicio en .env}
   volumes:
     - ./dags:/opt/airflow/dags:ro
     - airflow_logs:/opt/airflow/logs
@@ -60,6 +62,10 @@ x-api-comun: &api-comun
     FRAUDGUARD_DB_URL: postgresql+psycopg://${FRAUDGUARD_DB_USER:?definir en .env}:${FRAUDGUARD_DB_PASSWORD:?definir en .env}@db:5432/fraudguard
     FRAUDGUARD_DATA_DIR: /datos
     FRAUDGUARD_CACHE_MODELO: /cache_modelo/modelo_campeon.joblib
+    FRAUDGUARD_API_TOKEN_ANALISTA: ${FRAUDGUARD_API_TOKEN_ANALISTA:?definir token analista en .env}
+    FRAUDGUARD_API_TOKEN_ADMIN: ${FRAUDGUARD_API_TOKEN_ADMIN:?definir token admin en .env}
+    FRAUDGUARD_API_ANALISTA_ID: ${FRAUDGUARD_API_ANALISTA_ID:-analista-local}
+    FRAUDGUARD_API_ADMIN_ID: ${FRAUDGUARD_API_ADMIN_ID:-administrador-local}
     MLFLOW_TRACKING_URI: http://mlflow:5000
   volumes:
     - ./data:/datos:ro
@@ -76,7 +82,7 @@ services:
     volumes:
       - fraudguard_db:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d fraudguard"]
       interval: 5s
@@ -88,7 +94,7 @@ services:
   mlflow:
     image: ghcr.io/mlflow/mlflow:v3.17.2
     ports:
-      - "5000:5000"
+      - "127.0.0.1:${MLFLOW_PORT:-5002}:5000"
     volumes:
       - mlflow_db:/mlflow/db
       - mlflow_artefactos:/mlflow/artifacts
@@ -98,7 +104,7 @@ services:
       --backend-store-uri sqlite:////mlflow/db/mlflow.db
       --artifacts-destination /mlflow/artifacts
       --serve-artifacts
-      --allowed-hosts mlflow,mlflow:5000,localhost,localhost:5000,127.0.0.1,127.0.0.1:5000
+      --allowed-hosts mlflow,mlflow:5000,localhost,localhost:5000,localhost:5002,127.0.0.1,127.0.0.1:5000,127.0.0.1:5002
       --host 0.0.0.0
       --port 5000
       --workers 2
@@ -126,7 +132,7 @@ services:
   api:
     <<: *api-comun
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${FRAUDGUARD_API_PORT:-8001}:8000"
     mem_limit: 2g
     restart: unless-stopped
     depends_on:
@@ -182,7 +188,7 @@ services:
     <<: *airflow-comun
     command: api-server
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     mem_limit: 1g
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]

@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
+from sqlalchemy.exc import SQLAlchemyError
 
 from fraudguard import config, observabilidad, risk_model
 from fraudguard.agents import AgentError, AuditorAgent, ClasificadorAgent, IngestaAgent, SintetizadorAgent
@@ -32,10 +33,14 @@ class ResultadoPipeline:
     llm_habilitado: bool
 
 
+class PersistenceError(RuntimeError):
+    """No se puede confirmar un resultado cuya persistencia no terminó."""
+
+
 def run_pipeline(nombre_archivo: str, contenido: bytes, corte_declarado: Optional[str] = None,
                  use_llm: Optional[bool] = None, audit: Optional[AuditLog] = None,
                  progress: Optional[Progress] = None, origen: str = "manual",
-                 llm: Optional[LLMClient] = None) -> ResultadoPipeline:
+                 llm: Optional[LLMClient] = None, id_provenance: str = "raw") -> ResultadoPipeline:
     audit = audit or AuditLog()
     llm_on = (llm.enabled if llm else config.llm_enabled()) if use_llm is None else use_llm
     run_id = audit.start_run(nombre_archivo, llm_on, (llm.model if llm else config.LLM_MODEL) if llm_on else "—",
@@ -54,7 +59,7 @@ def run_pipeline(nombre_archivo: str, contenido: bytes, corte_declarado: Optiona
             with observabilidad.span(IngestaAgent.nombre, traza):
                 ing = IngestaAgent(audit, run_id).run(
                     IngestaInput(nombre_archivo=nombre_archivo, corte_declarado=corte_declarado,
-                                 contenido_csv=contenido))
+                                 contenido_csv=contenido, id_provenance=id_provenance))
             notify(*paso, "ok")
 
             paso = (2, AuditorAgent.nombre); notify(*paso, "en_proceso")
@@ -73,13 +78,28 @@ def run_pipeline(nombre_archivo: str, contenido: bytes, corte_declarado: Optiona
             notify(*paso, "ok")
         except Exception as e:
             notify(*paso, "error")
-            audit.end_run(run_id, estado="rechazado" if isinstance(e, AgentError) else "error",
-                          latencia_s=time.perf_counter() - t0, error=f"{type(e).__name__}: {e}")
+            try:
+                audit.end_run(run_id, estado="rechazado" if isinstance(e, AgentError) else "error",
+                              latencia_s=time.perf_counter() - t0, error=type(e).__name__)
+            except Exception:
+                pass
+            if isinstance(e, SQLAlchemyError):
+                raise PersistenceError("No se pudo persistir la ejecución; no se confirma ningún escalamiento.") from e
             raise
         lat = time.perf_counter() - t0
-        audit.guardar_casos(run_id, aud, cla)
-        audit.end_run(run_id, estado="completado", latencia_s=lat, id_alerta=inf.id_alerta, corte=inf.corte,
-                      n_casos=len(cla.dictamenes), dictamen_reporte=inf.dictamen_reporte, informe=inf)
+        try:
+            audit.guardar_casos(run_id, aud, cla)
+            audit.end_run(run_id, estado="completado", latencia_s=lat, id_alerta=inf.id_alerta, corte=inf.corte,
+                          n_casos=len(cla.dictamenes), dictamen_reporte=inf.dictamen_reporte, informe=inf)
+        except Exception as e:
+            try:
+                audit.end_run(run_id, estado="error", latencia_s=lat, id_alerta=inf.id_alerta, corte=inf.corte,
+                              n_casos=len(cla.dictamenes), error=type(e).__name__)
+            except Exception:
+                pass
+            raise PersistenceError(
+                "No se pudo persistir el resultado; la ejecución no se confirma como escalada ni completada."
+            ) from e
         observabilidad.salidas(raiz, id_alerta=inf.id_alerta, dictamen=inf.dictamen_reporte,
                                conteo=inf.conteo_por_categoria, latencia_s=round(lat, 2))
     return ResultadoPipeline(run_id, lat, ing, aud, cla, inf, llm.enabled)

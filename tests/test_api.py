@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,18 +15,22 @@ ROOT = Path(__file__).resolve().parents[1]
 
 SCRIPT = r"""
 import json
+import os
 from fastapi.testclient import TestClient
 from fraudguard.api import app
+from fraudguard.api import _audit
 
 out = {}
-with TestClient(app) as c:
+c = TestClient(app, headers={"Authorization": "Bearer " + os.environ["FRAUDGUARD_API_TOKEN_ANALISTA"]})
+svc = TestClient(app, headers={"Authorization": "Bearer " + os.environ["FRAUDGUARD_API_TOKEN_AIRFLOW"]})
+with c:
     s = c.get("/health").json()
     out["health"] = s
     b = c.get("/bandeja").json()
     out["bandeja_total"] = b["total"]
 
-    r1 = c.post("/cortes/siguiente?origen=prueba").json()
-    r2 = c.post("/cortes/siguiente?origen=prueba").json()
+    r1 = svc.post("/cortes/siguiente?origen=prueba").json()
+    r2 = svc.post("/cortes/siguiente?origen=prueba").json()
     out["siguientes"] = [r1["archivo"], r2["archivo"]]
     out["pendientes"] = c.get("/bandeja?pendientes=true").json()["total"]
 
@@ -44,11 +49,12 @@ with TestClient(app) as c:
     out["historial"] = len(c.get(f"/clientes/{cli}/casos").json())
 
     rev = c.post(f"/alertas/{r1['run_id']}/revision", json={
-        "analista": "prueba", "segundos": 90,
+        "analista": "payload-falso", "segundos": 90,
         "decisiones": [{"cliente_id": cli, "decision_analista": "Posible Fraude Confirmado", "comentario": "x"}]}).json()
     out["revision"] = rev
+    out["revision_actor"] = _audit().table("revisiones_analista").iloc[-1]["analista"]
     out["revision_cliente_ajeno"] = c.post(f"/alertas/{r1['run_id']}/revision", json={
-        "analista": "p", "segundos": 1,
+        "analista": "payload-falso", "segundos": 1,
         "decisiones": [{"cliente_id": "no-existe", "decision_analista": "Posible Fraude Confirmado"}]}).status_code
     m = c.get("/metricas").json()
     out["metricas"] = {k: m.get(k) for k in ("cortes_procesados", "cortes_con_error", "casos")}
@@ -64,6 +70,9 @@ def test_api_de_punta_a_punta(tmp_path):
     for k in ("FRAUDGUARD_DB_URL", "MLFLOW_TRACKING_URI", "OPENROUTER_API_KEY"):
         env.pop(k, None)
     env["FRAUDGUARD_LLM"] = "off"
+    env["FRAUDGUARD_API_TOKEN_ANALISTA"] = "synthetic-test-analyst-token"
+    env["FRAUDGUARD_API_TOKEN_ADMIN"] = "synthetic-test-admin-token"
+    env["FRAUDGUARD_API_TOKEN_AIRFLOW"] = "synthetic-test-airflow-token"
     p = subprocess.run([sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True, cwd=tmp_path)
     assert p.returncode == 0, p.stderr[-3000:]
     out = json.loads(p.stdout.strip().splitlines()[-1])
@@ -79,6 +88,7 @@ def test_api_de_punta_a_punta(tmp_path):
     assert out["informe"].startswith("#")
     assert out["historial"] >= 1
     assert out["revision"]["casos"] == out["n_casos"] and out["revision"]["revisados_uno_a_uno"] == 1
+    assert out["revision_actor"] == "analista-local"
     assert out["revision_cliente_ajeno"] == 422
     assert out["metricas"]["cortes_procesados"] == 2
     assert out["metricas_revision"]["casos_revisados"] == out["n_casos"]

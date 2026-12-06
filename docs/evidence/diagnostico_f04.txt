@@ -1,0 +1,71 @@
+F04 — LEVANTAMIENTO DE SERVICIOS DE FRAUDGUARD OPS
+Fecha: 2026-12-05
+Rama: dev
+
+RESUMEN
+
+- Docker Desktop está disponible en linux/aarch64. Docker Compose validó la configuración y docker compose up -d --build completó el build ARM64 y levantó los servicios.
+- API, PostgreSQL, MLflow y Airflow responden correctamente. La API confirma conexión con PostgreSQL y MLflow.
+- La API opera en modo determinista con datos sintéticos y scores precalculados. Su estado degradado se debe únicamente a que el LLM está deshabilitado.
+- Bootstrap y las tareas de inicialización terminaron con código 0. Bootstrap no registró modelo porque el dataset demo usa scores precalculados y no contiene modelo_riesgo.joblib.
+- Airflow ejecutó automáticamente una corrida del DAG de cortes y una corrida de monitoreo durante el arranque, antes de que se detectara que los DAGs se activan al crearse. Se observó una ejecución de corte originada por Airflow. Ambos DAGs se pausaron inmediatamente para evitar más ejecuciones y no iniciar pruebas funcionales adicionales.
+- No se detectaron errores de incompatibilidad ARM64.
+
+1. CONFIGURACIÓN PREVIA
+
+- Rama activa: dev.
+- .env presente y completo para iniciar Compose; LLM apagado y clave de OpenRouter vacía.
+- Datos demo configurados en /app/demo/data.
+- Docker Engine: linux/aarch64, versión 29.9.2; Docker Compose v5.6.0.
+- docker compose config --quiet terminó con código 0.
+- Los puertos configurados 8001, 5002, 8080 y 5433 estaban libres antes del arranque.
+
+2. BUILD E INICIO
+
+El primer intento quedó bloqueado antes del build porque el sandbox no permitió a Docker Buildx escribir en ~/.docker/buildx/activity. Se reintentó docker compose up -d --build con permiso para esa escritura local; el build y el arranque completaron correctamente. No se cambió lógica ni configuración como solución a ese bloqueo.
+
+Las imágenes de Airflow y PostgreSQL se descargaron y la imagen de la API se construyó correctamente. Durante la instalación se descargaron wheels aarch64 para pandas, NumPy, PyArrow, scikit-learn y dependencias binarias relacionadas. No hubo fallos de arquitectura. pip emitió su advertencia genérica por ejecutarse como root durante el build del contenedor.
+
+3. ESTADO INDIVIDUAL DE SERVICIOS
+
+- api: activo y healthy; host 8001 → contenedor 8000. /health devuelve estado degradado esperado porque LLM está apagado; base_datos=true y mlflow=true. Reporta datos demo sintéticos y modelo de riesgo “scores precalculados (demo)”.
+- db: PostgreSQL activo y healthy; host 5433 → contenedor 5432. pg_isready confirmó que acepta conexiones.
+- mlflow: activo y healthy; host 5002 → contenedor 5000. GET /health respondió OK.
+- airflow-db: PostgreSQL activo y healthy; pg_isready confirmó que acepta conexiones.
+- airflow-init: finalizó con código 0; migró y creó las tablas de metadatos de Airflow.
+- airflow-permisos: finalizó con código 0.
+- airflow-apiserver: activo y healthy; health endpoint reporta metadatabase healthy.
+- airflow-scheduler: activo; health endpoint reporta scheduler healthy.
+- airflow-dag-processor: activo; health endpoint reporta dag_processor healthy.
+- bootstrap: finalizó con código 0. Log: no existe /app/demo/data/processed/modelo_riesgo.joblib; no había un modelo entrenado que registrar. Comportamiento previsto para demo con scores precalculados.
+
+4. CONECTIVIDAD Y DATOS
+
+- La salud de FastAPI confirma acceso a PostgreSQL del producto y MLflow.
+- Ambos PostgreSQL aceptan conexiones dentro de sus contenedores.
+- Airflow reporta metadatabase, scheduler y procesador de DAGs saludables.
+- Al inicio, Airflow llegó a ejecutar una corrida programada de fraudguard_cortes y otra de fraudguard_monitoreo_diario; los logs muestran tareas exitosas. El API registró una ejecución de corte con origen airflow. Esto confirma conectividad Airflow → API, pero ocurrió automáticamente por la programación de DAGs.
+- La API confirmó “datos: demo sintética”. En /app/demo/data se encontraron el directorio reports con 15 CSV de cortes más el índice y el directorio processed.
+- Los DAGs fraudguard_cortes y fraudguard_monitoreo_diario se pausaron tras detectar las ejecuciones automáticas. Airflow y sus contenedores siguen activos; los DAGs quedan pausados hasta que el equipo decida iniciar validaciones controladas.
+
+5. URLs LOCALES
+
+- FastAPI y OpenAPI: http://localhost:8001/docs
+- Salud de FastAPI: http://localhost:8001/health
+- MLflow: http://localhost:5002
+- Airflow: http://localhost:8080
+- PostgreSQL de FraudGuard: localhost:5433
+
+Airflow usa autenticación local configurada en .env; las credenciales no se incluyen en este informe.
+
+6. ERRORES, SOLUCIONES Y BLOQUEOS
+
+- Bloqueo Buildx del sandbox: solucionado al repetir el mismo comando con permiso de escritura en ~/.docker. No fue un error ARM ni una modificación del repositorio.
+- Ejecución automática no prevista de DAGs: se pausaron ambos DAGs para impedir procesamiento adicional. Ya se había registrado una corrida de corte y una de monitoreo antes de pausarlos; no se lanzaron pruebas manuales de agentes.
+- Bootstrap sin modelo: no es un error en la ruta demo; la demo usa scores precalculados. Para registrar un modelo se requiere preparar los datos reales de IEEE-CIS y generar modelo_riesgo.joblib, fuera del alcance de esta fase.
+- La clave OpenRouter sigue vacía y LLM permanece apagado intencionalmente.
+- No hay bloqueos de infraestructura para mantener disponibles las interfaces y bases locales. Las corridas de DAG siguen pausadas como medida temporal hasta decidir cuándo ejecutar procesamiento controlado.
+
+7. RESTRICCIONES
+
+Se trabajó en la rama dev. No se detuvieron contenedores ajenos, no se eliminaron volúmenes, no se expusieron credenciales, no se modificó lógica de negocio, no se realizaron commits ni push y no se iniciaron pruebas funcionales manuales de los agentes.

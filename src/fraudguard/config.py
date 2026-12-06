@@ -42,17 +42,60 @@ OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 LLM_MODEL = os.getenv("FRAUDGUARD_MODELO", "openai/gpt-6-luna")
 # Otro proveedor si el principal falla, alcanza su límite de ritmo o entrega una salida inválida.
 LLM_MODELO_RESPALDO = os.getenv("FRAUDGUARD_MODELO_RESPALDO", "anthropic/claude-haiku-5.5")
+LLM_REASONING_EFFORT = os.getenv("FRAUDGUARD_LLM_REASONING_EFFORT", "").strip().lower()
+if LLM_REASONING_EFFORT not in {"", "low", "medium", "high", "xhigh", "max", "minimal", "none"}:
+    raise ValueError("FRAUDGUARD_LLM_REASONING_EFFORT no es válido")
+# OpenRouter documenta `reasoning` para DeepSeek V4.1 Flash; el SDK LangChain acepta
+# `reasoning.effort` como parámetro del request. Mantener el allowlist limitado al modelo verificado.
+LLM_REASONING_EFFORT_MODELS = {"deepseek/deepseek-v4.1-flash-1017": frozenset({"low", "medium"})}
+OPENROUTER_MAX_PROMPT_PRICE = float(os.getenv("FRAUDGUARD_OPENROUTER_MAX_PROMPT_PRICE", "0.15"))
+OPENROUTER_MAX_COMPLETION_PRICE = float(os.getenv("FRAUDGUARD_OPENROUTER_MAX_COMPLETION_PRICE", "0.60"))
+if min(OPENROUTER_MAX_PROMPT_PRICE, OPENROUTER_MAX_COMPLETION_PRICE) <= 0:
+    raise ValueError("Los precios máximos de OpenRouter deben ser positivos")
 # Timeout por intento. Los reintentos los hace LLMClient para que queden en la bitácora.
 LLM_TIMEOUT_S = float(os.getenv("FRAUDGUARD_LLM_TIMEOUT_S", "45"))
 LLM_MAX_RETRIES = int(os.getenv("FRAUDGUARD_LLM_MAX_RETRIES", "1"))
+LLM_MAX_CALLS_PER_RUN = int(os.getenv("FRAUDGUARD_LLM_MAX_CALLS_PER_RUN", "6"))
+LLM_MAX_HTTP_REQUESTS_PER_RUN = int(os.getenv("FRAUDGUARD_LLM_MAX_HTTP_REQUESTS_PER_RUN", "6"))
+# This guardrail measures the combined UTF-8 byte length of prompt messages, not tokenizer tokens.
+# Keep reading the historic variable as a fallback so existing deployments remain compatible.
+LLM_MAX_INPUT_BYTES_UTF8 = int(os.getenv(
+    "FRAUDGUARD_LLM_MAX_INPUT_BYTES_UTF8",
+    os.getenv("FRAUDGUARD_LLM_MAX_INPUT_TOKENS", "10000"),
+))
+LLM_MAX_INPUT_TOKENS = LLM_MAX_INPUT_BYTES_UTF8  # deprecated Python alias for existing callers
+LLM_MAX_OUTPUT_TOKENS = int(os.getenv("FRAUDGUARD_LLM_MAX_OUTPUT_TOKENS", "1200"))
+LLM_MAX_CASES_PER_RUN = int(os.getenv("FRAUDGUARD_LLM_MAX_CASES_PER_RUN", "100"))
+LLM_MAX_CONCURRENCY = int(os.getenv("FRAUDGUARD_LLM_MAX_CONCURRENCY", "4"))
+LLM_TOTAL_TIMEOUT_S = float(os.getenv("FRAUDGUARD_LLM_TOTAL_TIMEOUT_S", "120"))
+MAX_ROWS_PER_REPORT = int(os.getenv("FRAUDGUARD_MAX_ROWS_PER_REPORT", "10000"))
+if min(LLM_MAX_CALLS_PER_RUN, LLM_MAX_HTTP_REQUESTS_PER_RUN, LLM_MAX_INPUT_BYTES_UTF8, LLM_MAX_OUTPUT_TOKENS,
+       LLM_MAX_CASES_PER_RUN, LLM_MAX_CONCURRENCY, MAX_ROWS_PER_REPORT) < 1:
+    raise ValueError("Los límites FRAUDGUARD_* deben ser enteros positivos")
+if LLM_MAX_RETRIES < 0 or LLM_TIMEOUT_S <= 0 or LLM_TOTAL_TIMEOUT_S <= 0:
+    raise ValueError("Retries no puede ser negativo y los plazos deben ser positivos")
 # Método de salida estructurada. function_calling fuerza la herramienta (tool_choice) y funciona en la
 # mayoría; algunos modelos no aceptan tool_choice forzado (Claude Sonnet 5.5 vía OpenRouter responde
 # 400) y usan json_schema (response_format). Se puede forzar con FRAUDGUARD_SO_METODO.
-METODO_SO_POR_MODELO = {"anthropic/claude-sonnet-5.5": "json_schema"}
+METODO_SO_POR_MODELO = {
+    "anthropic/claude-sonnet-5.5": "json_schema",
+    "upstage/solar-mini-4-5": "json_schema",
+    "deepseek/deepseek-v4.1-flash-1017": "json_schema",
+}
 
 
 def metodo_salida_estructurada(modelo: str) -> str:
     return os.getenv("FRAUDGUARD_SO_METODO") or METODO_SO_POR_MODELO.get(modelo, "function_calling")
+
+
+def reasoning_params(modelo: str) -> dict | None:
+    """Aplica effort solo a modelos cuyo soporte está verificado para el despliegue."""
+    if not LLM_REASONING_EFFORT or modelo != LLM_MODEL:
+        return None
+    supported = LLM_REASONING_EFFORT_MODELS.get(modelo, frozenset())
+    if LLM_REASONING_EFFORT not in supported:
+        raise ValueError(f"Reasoning effort no verificado para el modelo configurado: {modelo}")
+    return {"effort": LLM_REASONING_EFFORT}
 
 # --- MLflow ---
 MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "")
@@ -60,8 +103,88 @@ MLFLOW_EXPERIMENTO = os.getenv("FRAUDGUARD_MLFLOW_EXPERIMENTO", "fraudguard-agen
 MODELO_REGISTRADO = os.getenv("FRAUDGUARD_MODELO_REGISTRADO", "fraudguard-riesgo")
 ALIAS_CAMPEON = "campeon"
 
-# Salt para el hashing SHA-256 de identificadores (anonimización).
-HASH_SALT = os.getenv("FRAUDGUARD_HASH_SALT", "fraudguard-ieee-cis")
+# Clave local para seudonimización HMAC. En producción debe configurarse antes de preparar datos.
+HASH_SALT = os.getenv("FRAUDGUARD_HASH_SALT", "")
+
+# Fraud DNA is an optional shadow analysis. It is deliberately independent of fraud rules/HITL and
+# remains off unless a complete, explicitly-provenanced event stream is configured.
+DNA_ENABLED = os.getenv("FRAUDGUARD_DNA_ENABLED", "off").strip().lower() in {"1", "true", "on", "yes"}
+DNA_EVENTS_PATH = os.getenv("FRAUDGUARD_DNA_EVENTS_PATH", "").strip()
+DNA_MANIFEST_PATH = os.getenv("FRAUDGUARD_DNA_MANIFEST_PATH", "").strip()
+DNA_INPUT_TIMEZONE = os.getenv("FRAUDGUARD_DNA_INPUT_TIMEZONE", "America/Guatemala").strip()
+DNA_MIN_OBSERVATIONS = int(os.getenv("FRAUDGUARD_DNA_MIN_OBSERVATIONS", "20"))
+DNA_MIN_HISTORY_DAYS = int(os.getenv("FRAUDGUARD_DNA_MIN_HISTORY_DAYS", "30"))
+DNA_STALE_AFTER_DAYS = int(os.getenv("FRAUDGUARD_DNA_STALE_AFTER_DAYS", "30"))
+DNA_WINDOW_MIN_OBSERVATIONS = int(os.getenv("FRAUDGUARD_DNA_WINDOW_MIN_OBSERVATIONS", "5"))
+DNA_MIN_SOURCE_COVERAGE_DAYS = int(os.getenv("FRAUDGUARD_DNA_MIN_SOURCE_COVERAGE_DAYS", "120"))
+if min(DNA_MIN_OBSERVATIONS, DNA_MIN_HISTORY_DAYS, DNA_STALE_AFTER_DAYS,
+       DNA_WINDOW_MIN_OBSERVATIONS, DNA_MIN_SOURCE_COVERAGE_DAYS) < 1:
+    raise ValueError("Los límites técnicos FRAUDGUARD_DNA_* deben ser positivos")
+
+# Fraud Network remains an optional experiment and never participates in operational decisions.
+NETWORK_ENABLED = os.getenv("FRAUDGUARD_NETWORK_ENABLED", "off").strip().lower() in {"1", "true", "on", "yes"}
+NETWORK_MAX_NODES = int(os.getenv("FRAUDGUARD_NETWORK_MAX_NODES", "1000"))
+NETWORK_MAX_EDGES = int(os.getenv("FRAUDGUARD_NETWORK_MAX_EDGES", "3000"))
+NETWORK_MAX_DEPTH = int(os.getenv("FRAUDGUARD_NETWORK_MAX_DEPTH", "2"))
+NETWORK_MAX_RUNTIME_SECONDS = float(os.getenv("FRAUDGUARD_NETWORK_MAX_RUNTIME_SECONDS", "2"))
+NETWORK_MAX_RESPONSE_BYTES = int(os.getenv("FRAUDGUARD_NETWORK_MAX_RESPONSE_BYTES", "1048576"))
+if min(NETWORK_MAX_NODES, NETWORK_MAX_EDGES, NETWORK_MAX_DEPTH, NETWORK_MAX_RESPONSE_BYTES) < 1 \
+        or NETWORK_MAX_RUNTIME_SECONDS <= 0 or NETWORK_MAX_DEPTH > 2:
+    raise ValueError("Los límites FRAUDGUARD_NETWORK_* deben ser positivos y depth no puede exceder 2")
+
+# Investigator is an independent MCP/LLM experiment; it never reuses operational model settings.
+INVESTIGATOR_ENABLED = os.getenv("FRAUDGUARD_INVESTIGATOR_ENABLED", "off").strip().lower() in {
+    "1", "true", "on", "yes"}
+INVESTIGATOR_MODEL = os.getenv("FRAUDGUARD_INVESTIGATOR_MODEL", "deepseek/deepseek-v4.1-flash-1017").strip()
+INVESTIGATOR_MAX_LOGICAL_CALLS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_LOGICAL_CALLS", "15"))
+INVESTIGATOR_MAX_HTTP_REQUESTS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_HTTP_REQUESTS", "15"))
+INVESTIGATOR_MAX_TOOL_CALLS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_TOOL_CALLS", "12"))
+INVESTIGATOR_MAX_ITERATIONS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_ITERATIONS", "15"))
+INVESTIGATOR_MAX_CONCURRENCY = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_CONCURRENCY", "1"))
+INVESTIGATOR_MAX_RETRIES = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_RETRIES", "0"))
+INVESTIGATOR_DEADLINE_SECONDS = float(os.getenv("FRAUDGUARD_INVESTIGATOR_DEADLINE_SECONDS", "180"))
+INVESTIGATOR_MAX_OUTPUT_TOKENS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_OUTPUT_TOKENS", "8000"))
+INVESTIGATOR_MAX_INPUT_BYTES_UTF8 = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_INPUT_BYTES_UTF8", "64000"))
+INVESTIGATOR_MAX_RESULT_BYTES = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_RESULT_BYTES", "8192"))
+INVESTIGATOR_MAX_COMPARE_CASES = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_COMPARE_CASES", "20"))
+INVESTIGATOR_MAX_COST_USD = float(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_COST_USD", "0.25"))
+INVESTIGATOR_SESSION_ID = os.getenv("FRAUDGUARD_INVESTIGATOR_SESSION_ID", "default").strip()[:80]
+INVESTIGATOR_SESSION_BUDGET_USD = float(os.getenv("FRAUDGUARD_INVESTIGATOR_SESSION_BUDGET_USD", "2.00"))
+INVESTIGATOR_MAX_COST_PER_RUN_USD = float(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_COST_PER_RUN_USD", "0.25"))
+if (min(INVESTIGATOR_MAX_LOGICAL_CALLS, INVESTIGATOR_MAX_HTTP_REQUESTS,
+        INVESTIGATOR_MAX_TOOL_CALLS, INVESTIGATOR_MAX_ITERATIONS,
+        INVESTIGATOR_MAX_CONCURRENCY, INVESTIGATOR_MAX_OUTPUT_TOKENS,
+        INVESTIGATOR_MAX_INPUT_BYTES_UTF8, INVESTIGATOR_MAX_RESULT_BYTES) < 1
+        or INVESTIGATOR_MAX_LOGICAL_CALLS > 15 or INVESTIGATOR_MAX_HTTP_REQUESTS > 15
+        or INVESTIGATOR_MAX_TOOL_CALLS > 12 or INVESTIGATOR_MAX_ITERATIONS > 15
+        or not 2 <= INVESTIGATOR_MAX_COMPARE_CASES <= 20
+        or INVESTIGATOR_MAX_CONCURRENCY != 1 or INVESTIGATOR_MAX_RETRIES != 0
+        or INVESTIGATOR_DEADLINE_SECONDS <= 0 or INVESTIGATOR_MAX_COST_USD <= 0
+        or INVESTIGATOR_MAX_COST_PER_RUN_USD > 0.25 or INVESTIGATOR_SESSION_BUDGET_USD > 2.00
+        or INVESTIGATOR_SESSION_BUDGET_USD <= 0 or INVESTIGATOR_MAX_COST_PER_RUN_USD <= 0
+        or not INVESTIGATOR_SESSION_ID):
+    raise ValueError("Límites de Investigator fuera del máximo experimental permitido")
+
+# Fraud Memory is read-only document retrieval; never participates in operational decisions.
+RAG_ENABLED = os.getenv("FRAUDGUARD_RAG_ENABLED", "off").strip().lower() in {"1", "true", "on", "yes"}
+RAG_DATABASE_URL = os.getenv("FRAUDGUARD_RAG_DATABASE_URL", "").strip()
+RAG_EMBEDDING_MODEL = os.getenv("FRAUDGUARD_RAG_EMBEDDING_MODEL", "intfloat/multilingual-e5-small").strip()
+RAG_STRATEGY = os.getenv("FRAUDGUARD_RAG_STRATEGY", "lexical").strip().lower()
+RAG_MODEL_CACHE = os.getenv("FRAUDGUARD_RAG_MODEL_CACHE", "").strip()
+RAG_TOP_K = int(os.getenv("FRAUDGUARD_RAG_TOP_K", "5"))
+RAG_MAX_RESULTS = int(os.getenv("FRAUDGUARD_RAG_MAX_RESULTS", "5"))
+RAG_MIN_SEMANTIC_SCORE = float(os.getenv("FRAUDGUARD_RAG_MIN_SEMANTIC_SCORE", "0.42"))
+RAG_MIN_LEXICAL_SCORE = float(os.getenv("FRAUDGUARD_RAG_MIN_LEXICAL_SCORE", "0.20"))
+RAG_MAX_RESPONSE_BYTES = int(os.getenv("FRAUDGUARD_RAG_MAX_RESPONSE_BYTES", "8192"))
+RAG_ALLOWED_SOURCES = tuple(item.strip() for item in
+    os.getenv("FRAUDGUARD_RAG_ALLOWED_SOURCES", "config/rules.json,knowledge/fraud_memory").split(",")
+    if item.strip())
+if (RAG_STRATEGY not in {"lexical", "hybrid"}
+        or not 1 <= RAG_TOP_K <= 8 or not 1 <= RAG_MAX_RESULTS <= 8
+        or RAG_MIN_SEMANTIC_SCORE < 0 or RAG_MIN_SEMANTIC_SCORE > 1
+        or RAG_MIN_LEXICAL_SCORE < 0 or RAG_MIN_LEXICAL_SCORE > 1
+        or RAG_MAX_RESPONSE_BYTES < 1024):
+    raise ValueError("Límites FRAUDGUARD_RAG_* inválidos")
 
 CORTES = ("09:00", "12:00", "16:00")
 

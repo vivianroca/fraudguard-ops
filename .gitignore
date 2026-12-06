@@ -3,7 +3,16 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-.env
+.env*
+!.env.example
+credentials/
+secrets/
+*credentials*.json
+*secret*.json
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Datos (Kaggle IEEE-CIS: licencia de la competencia, no redistribuir; además > 100 MB)
 data/raw/
@@ -25,3 +34,9 @@ Thumbs.db
 # Docker / MLflow locales
 mlruns/
 mlartifacts/
+
+# Informes locales (no versionar)
+informes/
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo

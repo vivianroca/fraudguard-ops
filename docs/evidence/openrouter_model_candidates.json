@@ -1,0 +1,624 @@
+{
+  "benchmark": "F09-B OpenRouter model readiness",
+  "snapshot_utc": "2026-12-05T20:30:15.041891+00:00",
+  "source": "OpenRouter public official catalog and endpoints API (read-only GET; no inference request)",
+  "catalog_model_ids_verified": true,
+  "provider_routing_requirements": {
+    "require_parameters": true,
+    "data_collection": "deny",
+    "zdr": true,
+    "max_price_usd_per_million_tokens": {
+      "prompt": 0.15,
+      "completion": 0.6
+    },
+    "account_level_note": "zdr=true filters endpoints, but provider terms and any required account-level privacy settings must also be checked; this does not itself establish contractual compliance."
+  },
+  "api_performance_note": "At snapshot, the catalog Endpoints API returned null 30-minute latency and throughput fields for all five candidates. Model pages expose provider-specific live samples for some endpoints; those are volatile and not comparable model-level guarantees.",
+  "privacy_note": "The model-endpoints catalog does not expose a definitive data-collection policy field. ZDR endpoint eligibility was cross-referenced with /api/v1/endpoints/zdr. OpenRouter documents ZDR and data_collection routing filters; provider policy and account Safety Retention settings remain relevant.",
+  "candidates": [
+    {
+      "requested_name": "Qwen4 35B A3B",
+      "id": "qwen/qwen4-35b-a3b",
+      "catalog_name": "Qwen: Qwen4 35B A3B",
+      "available": true,
+      "provider_count": 7,
+      "providers": [
+        "AkashML",
+        "Alibaba",
+        "Featherless",
+        "Makora",
+        "Morph",
+        "PrimeIntellect",
+        "Venice"
+      ],
+      "endpoint_count": 9,
+      "structured_outputs": {
+        "endpoints_with_response_format_and_structured_outputs": 8,
+        "available": true
+      },
+      "json_schema_compatible_zdr_routes": {
+        "endpoint_count": 7,
+        "providers": [
+          "AkashML",
+          "Featherless",
+          "Makora",
+          "PrimeIntellect",
+          "Venice"
+        ]
+      },
+      "tool_calling": {
+        "endpoints_with_tools_and_tool_choice": 9,
+        "available": true
+      },
+      "reasoning": {
+        "supported_parameter": true,
+        "parameters": [
+          "include_reasoning",
+          "reasoning",
+          "reasoning_effort"
+        ]
+      },
+      "context_tokens_min_max": [
+        500000,
+        1048576
+      ],
+      "price_usd_per_million_tokens": {
+        "input_min_max": [
+          0.03,
+          0.12
+        ],
+        "output_min_max": [
+          0.18,
+          0.72
+        ]
+      },
+      "endpoint_uptime_last_1d_percent_min_max": [
+        98.51150202976996,
+        100.0
+      ],
+      "endpoint_latency_last_30m_seconds_min_max": null,
+      "endpoint_throughput_last_30m_tokens_per_second_min_max": null,
+      "zdr_endpoint_count_from_openrouter_catalog": 8,
+      "privacy": {
+        "endpoint_specific_retention": "OpenRouter exposes ZDR eligibility separately; see ZDR count. Per-provider terms still apply.",
+        "catalog_exposes_data_collection_per_endpoint": false
+      },
+      "catalog_created_epoch": 1796350868,
+      "supported_parameters_union": [
+        "frequency_penalty",
+        "include_reasoning",
+        "logit_bias",
+        "logprobs",
+        "max_completion_tokens",
+        "max_tokens",
+        "min_p",
+        "presence_penalty",
+        "reasoning",
+        "reasoning_effort",
+        "repetition_penalty",
+        "response_format",
+        "seed",
+        "stop",
+        "structured_outputs",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_k",
+        "top_logprobs",
+        "top_p"
+      ],
+      "official_model_page": "https://openrouter.ai/qwen/qwen4-35b-a3b",
+      "official_endpoints_api": "https://openrouter.ai/api/v1/models/qwen/qwen4-35b-a3b/endpoints",
+      "release_and_lifecycle": {
+        "release_date": "2026-12-04",
+        "lifecycle": "new catalog release; page does not label Preview/Alpha"
+      },
+      "available_endpoint_count": 9,
+      "unavailable_endpoint_count": 0,
+      "official_page_performance_snapshot": {
+        "uptime_note": "Official model page stated insufficient uptime history at the time checked."
+      }
+    },
+    {
+      "requested_name": "GLM 5.3 Flash",
+      "id": "z-ai/glm-5.3-flash",
+      "catalog_name": "Z.ai: GLM 5.3 Flash",
+      "available": true,
+      "provider_count": 30,
+      "providers": [
+        "Baidu",
+        "BaseTen",
+        "Cohere",
+        "CoreWeave",
+        "Crusoe",
+        "Darkbloom",
+        "DeepInfra",
+        "DigitalOcean",
+        "Fireworks",
+        "Friendli",
+        "Inceptron",
+        "InferenceNet",
+        "KT",
+        "Makora",
+        "Mistral",
+        "Modal",
+        "Near AI",
+        "Nebius",
+        "Parasail",
+        "Pareto Inference",
+        "Particle AI",
+        "Reka",
+        "Relace",
+        "River",
+        "Sail Research",
+        "SiliconFlow",
+        "Together",
+        "Venice",
+        "Wafer",
+        "Z.AI"
+      ],
+      "endpoint_count": 37,
+      "structured_outputs": {
+        "endpoints_with_response_format_and_structured_outputs": 36,
+        "available": true
+      },
+      "json_schema_compatible_zdr_routes": {
+        "endpoint_count": 32,
+        "providers": [
+          "BaseTen",
+          "Cohere",
+          "CoreWeave",
+          "Crusoe",
+          "DeepInfra",
+          "DigitalOcean",
+          "Fireworks",
+          "Friendli",
+          "Inceptron",
+          "InferenceNet",
+          "Makora",
+          "Mistral",
+          "Modal",
+          "Near AI",
+          "Nebius",
+          "Parasail",
+          "Pareto Inference",
+          "Particle AI",
+          "Reka",
+          "Relace",
+          "River",
+          "Sail Research",
+          "Together",
+          "Venice",
+          "Wafer"
+        ]
+      },
+      "tool_calling": {
+        "endpoints_with_tools_and_tool_choice": 37,
+        "available": true
+      },
+      "reasoning": {
+        "supported_parameter": true,
+        "parameters": [
+          "include_reasoning",
+          "reasoning",
+          "reasoning_effort"
+        ]
+      },
+      "context_tokens_min_max": [
+        32768,
+        1048576
+      ],
+      "price_usd_per_million_tokens": {
+        "input_min_max": [
+          0.0356,
+          0.22499999999999998
+        ],
+        "output_min_max": [
+          0.08149999999999999,
+          0.75
+        ]
+      },
+      "endpoint_uptime_last_1d_percent_min_max": [
+        49.399293286219084,
+        100.0
+      ],
+      "endpoint_latency_last_30m_seconds_min_max": null,
+      "endpoint_throughput_last_30m_tokens_per_second_min_max": null,
+      "zdr_endpoint_count_from_openrouter_catalog": 32,
+      "privacy": {
+        "endpoint_specific_retention": "OpenRouter exposes ZDR eligibility separately; see ZDR count. Per-provider terms still apply.",
+        "catalog_exposes_data_collection_per_endpoint": false
+      },
+      "catalog_created_epoch": 1787752741,
+      "supported_parameters_union": [
+        "frequency_penalty",
+        "include_reasoning",
+        "logit_bias",
+        "logprobs",
+        "max_tokens",
+        "min_p",
+        "parallel_tool_calls",
+        "presence_penalty",
+        "reasoning",
+        "reasoning_effort",
+        "repetition_penalty",
+        "response_format",
+        "seed",
+        "stop",
+        "structured_outputs",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_k",
+        "top_logprobs",
+        "top_p"
+      ],
+      "official_model_page": "https://openrouter.ai/z-ai/glm-5.3-flash",
+      "official_endpoints_api": "https://openrouter.ai/api/v1/models/z-ai/glm-5.3-flash/endpoints",
+      "release_and_lifecycle": {
+        "release_date": "2026-08-26",
+        "lifecycle": "catalog release; no Preview/Alpha label observed"
+      },
+      "available_endpoint_count": 35,
+      "unavailable_endpoint_count": 2
+    },
+    {
+      "requested_name": "Tinsel Alpha",
+      "id": "stealth/tinsel-alpha",
+      "catalog_name": "Tinsel Alpha",
+      "available": true,
+      "provider_count": 1,
+      "providers": [
+        "Stealth"
+      ],
+      "endpoint_count": 1,
+      "structured_outputs": {
+        "endpoints_with_response_format_and_structured_outputs": 1,
+        "available": true
+      },
+      "json_schema_compatible_zdr_routes": {
+        "endpoint_count": 0,
+        "providers": []
+      },
+      "tool_calling": {
+        "endpoints_with_tools_and_tool_choice": 1,
+        "available": true
+      },
+      "reasoning": {
+        "supported_parameter": true,
+        "parameters": [
+          "include_reasoning",
+          "reasoning",
+          "reasoning_effort"
+        ]
+      },
+      "context_tokens_min_max": [
+        1048576,
+        1048576
+      ],
+      "price_usd_per_million_tokens": {
+        "input_min_max": [
+          0.0,
+          0.0
+        ],
+        "output_min_max": [
+          0.0,
+          0.0
+        ]
+      },
+      "endpoint_uptime_last_1d_percent_min_max": [
+        100.0,
+        100.0
+      ],
+      "endpoint_latency_last_30m_seconds_min_max": null,
+      "endpoint_throughput_last_30m_tokens_per_second_min_max": null,
+      "zdr_endpoint_count_from_openrouter_catalog": 0,
+      "privacy": {
+        "endpoint_specific_retention": "OpenRouter exposes ZDR eligibility separately; see ZDR count. Per-provider terms still apply.",
+        "catalog_exposes_data_collection_per_endpoint": false,
+        "official_page_statement": "Provider may retain prompts and completions; not used for training; other uses governed by Stealth Model Terms.",
+        "operational_recommendation": "Do not send sensitive fraud data; no ZDR endpoint was observed."
+      },
+      "catalog_created_epoch": 1796352012,
+      "supported_parameters_union": [
+        "include_reasoning",
+        "max_tokens",
+        "reasoning",
+        "reasoning_effort",
+        "response_format",
+        "structured_outputs",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_p"
+      ],
+      "official_model_page": "https://openrouter.ai/stealth/tinsel-alpha",
+      "official_endpoints_api": "https://openrouter.ai/api/v1/models/stealth/tinsel-alpha/endpoints",
+      "release_and_lifecycle": {
+        "release_date": "2026-12-04",
+        "lifecycle": "Alpha; experimental feedback model"
+      },
+      "available_endpoint_count": 1,
+      "unavailable_endpoint_count": 0
+    },
+    {
+      "requested_name": "Solar Mini 4.5",
+      "id": "upstage/solar-mini-4-5",
+      "catalog_name": "Upstage: Solar Mini 4.5",
+      "available": true,
+      "provider_count": 1,
+      "providers": [
+        "Upstage"
+      ],
+      "endpoint_count": 1,
+      "structured_outputs": {
+        "endpoints_with_response_format_and_structured_outputs": 1,
+        "available": true
+      },
+      "json_schema_compatible_zdr_routes": {
+        "endpoint_count": 1,
+        "providers": [
+          "Upstage"
+        ]
+      },
+      "tool_calling": {
+        "endpoints_with_tools_and_tool_choice": 1,
+        "available": true
+      },
+      "reasoning": {
+        "supported_parameter": true,
+        "parameters": [
+          "include_reasoning",
+          "reasoning",
+          "reasoning_effort"
+        ]
+      },
+      "context_tokens_min_max": [
+        524288,
+        524288
+      ],
+      "price_usd_per_million_tokens": {
+        "input_min_max": [
+          0.01,
+          0.01
+        ],
+        "output_min_max": [
+          0.04,
+          0.04
+        ]
+      },
+      "endpoint_uptime_last_1d_percent_min_max": [
+        100.0,
+        100.0
+      ],
+      "endpoint_latency_last_30m_seconds_min_max": null,
+      "endpoint_throughput_last_30m_tokens_per_second_min_max": null,
+      "zdr_endpoint_count_from_openrouter_catalog": 1,
+      "privacy": {
+        "endpoint_specific_retention": "OpenRouter exposes ZDR eligibility separately; see ZDR count. Per-provider terms still apply.",
+        "catalog_exposes_data_collection_per_endpoint": false
+      },
+      "catalog_created_epoch": 1795562304,
+      "supported_parameters_union": [
+        "frequency_penalty",
+        "include_reasoning",
+        "max_tokens",
+        "parallel_tool_calls",
+        "presence_penalty",
+        "reasoning",
+        "reasoning_effort",
+        "response_format",
+        "structured_outputs",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_p"
+      ],
+      "official_model_page": "https://openrouter.ai/upstage/solar-mini-4-5",
+      "official_endpoints_api": "https://openrouter.ai/api/v1/models/upstage/solar-mini-4-5/endpoints",
+      "release_and_lifecycle": {
+        "release_date": "2026-11-24",
+        "lifecycle": "Preview; official page labels Solar Mini 4.5 Preview and shows a temporary 90% discount; served by Upstage."
+      },
+      "available_endpoint_count": 1,
+      "unavailable_endpoint_count": 0,
+      "official_page_performance_snapshot": {
+        "provider": "Upstage",
+        "latency_p50_seconds": 0.51,
+        "throughput_p50_tokens_per_second": 155,
+        "availability_last_3d_percent": 98.42,
+        "note": "OpenRouter model page snapshot; provider/page-specific, not an SLA or directly comparable benchmark."
+      }
+    },
+    {
+      "requested_name": "DeepSeek V4.1 Flash 1017",
+      "id": "deepseek/deepseek-v4.1-flash-1017",
+      "catalog_name": "DeepSeek: DeepSeek V4.1 Flash 1017",
+      "available": true,
+      "provider_count": 41,
+      "providers": [
+        "Alibaba",
+        "Ambient",
+        "Baidu",
+        "BaseTen",
+        "Cloudflare",
+        "Cohere",
+        "CoreWeave",
+        "Crusoe",
+        "DeepInfra",
+        "DeepSeek",
+        "DigitalOcean",
+        "Doubleword",
+        "Featherless",
+        "Fireworks",
+        "Google",
+        "Inceptron",
+        "InferenceNet",
+        "Ionstream",
+        "Krea",
+        "Makora",
+        "Mistral",
+        "Modal",
+        "Morph",
+        "Near AI",
+        "Nebius",
+        "Parasail",
+        "Pareto Inference",
+        "Particle AI",
+        "Pearl Research",
+        "PrimaLabs",
+        "PrimeIntellect",
+        "Reka",
+        "Relace",
+        "River",
+        "Sail Research",
+        "SiliconFlow",
+        "StreamLake",
+        "Tenstorrent",
+        "Together",
+        "Venice",
+        "Wafer"
+      ],
+      "endpoint_count": 55,
+      "structured_outputs": {
+        "endpoints_with_response_format_and_structured_outputs": 49,
+        "available": true
+      },
+      "json_schema_compatible_zdr_routes": {
+        "endpoint_count": 44,
+        "providers": [
+          "Cloudflare",
+          "Cohere",
+          "CoreWeave",
+          "Crusoe",
+          "DeepInfra",
+          "DigitalOcean",
+          "Doubleword",
+          "Fireworks",
+          "Google",
+          "Inceptron",
+          "InferenceNet",
+          "Ionstream",
+          "Krea",
+          "Makora",
+          "Mistral",
+          "Modal",
+          "Morph",
+          "Nebius",
+          "Parasail",
+          "Pareto Inference",
+          "Particle AI",
+          "Pearl Research",
+          "PrimaLabs",
+          "PrimeIntellect",
+          "Reka",
+          "Relace",
+          "River",
+          "Sail Research",
+          "Together",
+          "Venice",
+          "Wafer"
+        ]
+      },
+      "tool_calling": {
+        "endpoints_with_tools_and_tool_choice": 55,
+        "available": true
+      },
+      "reasoning": {
+        "supported_parameter": true,
+        "parameters": [
+          "include_reasoning",
+          "reasoning",
+          "reasoning_effort"
+        ]
+      },
+      "context_tokens_min_max": [
+        262144,
+        1048576
+      ],
+      "price_usd_per_million_tokens": {
+        "input_min_max": [
+          0.02,
+          0.6
+        ],
+        "output_min_max": [
+          0.19999999999999998,
+          2.4
+        ]
+      },
+      "endpoint_uptime_last_1d_percent_min_max": [
+        89.25501432664757,
+        100.0
+      ],
+      "endpoint_latency_last_30m_seconds_min_max": null,
+      "endpoint_throughput_last_30m_tokens_per_second_min_max": null,
+      "zdr_endpoint_count_from_openrouter_catalog": 49,
+      "privacy": {
+        "endpoint_specific_retention": "OpenRouter exposes ZDR eligibility separately; see ZDR count. Per-provider terms still apply.",
+        "catalog_exposes_data_collection_per_endpoint": false
+      },
+      "catalog_created_epoch": 1792225624,
+      "supported_parameters_union": [
+        "frequency_penalty",
+        "include_reasoning",
+        "logit_bias",
+        "logprobs",
+        "max_completion_tokens",
+        "max_tokens",
+        "min_p",
+        "parallel_tool_calls",
+        "presence_penalty",
+        "reasoning",
+        "reasoning_effort",
+        "repetition_penalty",
+        "response_format",
+        "seed",
+        "stop",
+        "strict_tool_schemas",
+        "structured_outputs",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_k",
+        "top_logprobs",
+        "top_p"
+      ],
+      "official_model_page": "https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017",
+      "official_endpoints_api": "https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1017/endpoints",
+      "release_and_lifecycle": {
+        "release_date": "2026-10-17",
+        "lifecycle": "dated snapshot; model page describes it as served under deepseek-flash"
+      },
+      "available_endpoint_count": 53,
+      "unavailable_endpoint_count": 2
+    }
+  ],
+  "recommendations": {
+    "smoke_selected_models": {
+      "primary": "upstage/solar-mini-4-5",
+      "backup": "deepseek/deepseek-v4.1-flash-1017",
+      "reason": "Ambos tienen endpoints ZDR compatibles con response_format JSON Schema y los parámetros actuales de LangChain. Solar tiene un único endpoint Upstage; DeepSeek ofrece varios proveedores, por lo que max_price es necesario."
+    },
+    "future_benchmark_order": [
+      "upstage/solar-mini-4-5",
+      "deepseek/deepseek-v4.1-flash-1017",
+      "z-ai/glm-5.3-flash",
+      "qwen/qwen4-35b-a3b",
+      "stealth/tinsel-alpha"
+    ],
+    "candidate_notes": {
+      "upstage/solar-mini-4-5": "Adecuado como baseline de bajo costo; único proveedor en catálogo, así que menor redundancia y posible requisito de habilitación ZDR para BYOK según la página de Upstage.",
+      "deepseek/deepseek-v4.1-flash-1017": "Buen candidato de respaldo; amplia cobertura de endpoints ZDR pero el precio varía hasta 30x entre endpoints observados; mantener max_price.",
+      "z-ai/glm-5.3-flash": "Siguiente candidato para medir; amplia disponibilidad y soporte estructurado en catálogo, con rango de precio/proveedor amplio.",
+      "qwen/qwen4-35b-a3b": "Candidato sólido pero publicado el día anterior al snapshot; volver a medir disponibilidad y estabilidad antes de promover.",
+      "stealth/tinsel-alpha": "Último y solo con datos públicos sintéticos; es Alpha, un único proveedor y cero endpoints ZDR detectados; el proveedor indica que podría retener prompt/completion sin entrenamiento."
+    },
+    "official_privacy_references": [
+      "https://openrouter.ai/docs/guides/routing/provider-selection",
+      "https://openrouter.ai/docs/guides/privacy/data-collection",
+      "https://openrouter.ai/docs/guides/features/zdr",
+      "https://openrouter.ai/api/v1/endpoints/zdr"
+    ]
+  },
+  "official_page_observations_checked_utc": "2026-12-05"
+}

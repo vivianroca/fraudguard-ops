@@ -64,12 +64,16 @@ def _vigilar(intervalo_s: float) -> None:
     while not _detener.wait(intervalo_s):
         try:
             verificar()
-        except Exception:  # noqa: BLE001 - el vigía nunca debe morir
-            log.exception("error verificando MLflow")
+        except Exception as e:  # noqa: BLE001 - no registrar request/response del backend
+            log.error("error verificando MLflow (%s)", type(e).__name__)
 
 
 def verificar() -> None:
-    ok, motivo = ping(max_edad_s=0)
+    try:
+        ok, motivo = ping(max_edad_s=0)
+    except Exception as e:  # observabilidad previa no debe impedir operación determinista
+        log.warning("falló verificación de MLflow (%s)", type(e).__name__)
+        return
     if _estado["configurado"]:
         if ok != _estado["ultimo"]:
             (log.info if ok else log.warning)("MLflow %s", "disponible" if ok else f"no disponible: {motivo}")
@@ -85,11 +89,10 @@ def verificar() -> None:
         try:
             mlflow.set_tracking_uri(config.MLFLOW_TRACKING_URI)
             mlflow.set_experiment(config.MLFLOW_EXPERIMENTO)
-            mlflow.langchain.autolog()
             _estado.update(configurado=True, ultimo=True)
-            log.info("MLflow configurado en %s; trazado activo", config.MLFLOW_TRACKING_URI)
+            log.info("MLflow configurado; trazado explícito activo")
         except Exception as e:  # noqa: BLE001
-            log.warning("no se pudo configurar MLflow: %s", e)
+            log.warning("no se pudo configurar MLflow (%s)", type(e).__name__)
 
 
 @contextmanager
@@ -107,8 +110,13 @@ def span(nombre: str, activo_: bool, **entradas):
         yield None
         return
     try:
-        if entradas:
-            _seguro(lambda: s.set_inputs(entradas))
+        safe_inputs = {k: v for k, v in entradas.items()
+                       if k in {"run_id", "origen", "n_casos", "n_transacciones", "latencia_ms",
+                                "agente", "modelo_solicitado", "intento", "investigation_id",
+                                "herramienta", "case_ref"}
+                       and isinstance(v, (str, int, float, bool, type(None)))}
+        if safe_inputs:
+            _seguro(lambda: s.set_inputs(safe_inputs))
         yield s
     except BaseException as e:
         _seguro(lambda: cm.__exit__(type(e), e, e.__traceback__))
@@ -119,7 +127,39 @@ def span(nombre: str, activo_: bool, **entradas):
 
 def salidas(s, **valores) -> None:
     if s is not None:
-        _seguro(lambda: s.set_outputs(valores))
+        safe = {k: v for k, v in valores.items()
+                if k in {"estado", "n_casos", "n_transacciones", "latencia_ms", "llm_habilitado",
+                         "fraud_dna_status", "fraud_dna_events", "fraud_dna_entities",
+                         "fraud_dna_assessments", "fraud_dna_reason"}
+                | {"fraud_network_status", "fraud_network_events", "fraud_network_customers",
+                   "fraud_network_nodes", "fraud_network_edges", "fraud_network_reason",
+                   "fraud_memory_status", "fraud_memory_results", "fraud_memory_source_count",
+                   "investigator_status", "tool_calls", "http_requests", "logical_calls",
+                   "investigation_id", "tool_status", "evidence_ref_count", "input_tokens",
+                   "output_tokens", "reasoning_tokens", "cost_usd", "provider", "modelo_usado",
+                   "finish_reason"}
+                and isinstance(v, (str, int, float, bool, type(None)))}
+        _seguro(lambda: s.set_outputs(safe))
+
+
+def registrar_llm(run_id: str, agente: str, modelo_solicitado: str, intento: int, valores: dict) -> None:
+    """Crea un span por intento con allowlist de metadatos, sin prompts ni respuestas."""
+    if not activo():
+        return
+    safe = {k: v for k, v in valores.items()
+            if k in {"modelo_usado", "proveedor", "input_tokens", "output_tokens", "reasoning_tokens",
+                     "costo_usd", "costo_estimado_usd", "validez_estructural", "validez_evidencia",
+                     "request_id", "guardrail", "latencia_ms"}
+            and isinstance(v, (str, int, float, bool, type(None)))}
+    try:
+        import mlflow
+
+        with mlflow.start_span(name="openrouter_inference") as span_:
+            span_.set_inputs({"run_id": run_id, "agente": agente,
+                              "modelo_solicitado": modelo_solicitado, "intento": intento})
+            span_.set_outputs(safe)
+    except Exception:  # noqa: BLE001 - la observabilidad no debe afectar al procesamiento
+        log.debug("fallo menor registrando metadatos LLM en MLflow")
 
 
 def _seguro(f) -> None:

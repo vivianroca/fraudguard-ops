@@ -1,0 +1,142 @@
+{
+  "phase": "F09-B5",
+  "generated_at": "2026-12-05",
+  "branch": "dev",
+  "authorization": {
+    "received": true,
+    "scope": "exactly one real inference to deepseek/deepseek-v4.1-flash-1017 using the F09-B3 synthetic gray case",
+    "maximum_http_requests": 1,
+    "maximum_cost_usd": 0.01
+  },
+  "compatibility_and_preflight": {
+    "openrouter_key_present": true,
+    "key_value_exposed": false,
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "reasoning_effort_requested": "medium",
+    "reasoning_effort_supported": true,
+    "support_evidence": [
+      "OpenRouter model documentation lists reasoning support for DeepSeek V4.1 Flash 1017.",
+      "OpenRouter Python SDK Chat reference demonstrates reasoning.effort=medium.",
+      "Installed ChatOpenRouter client accepted and forwarded {\"effort\":\"medium\"} in a no-network unit check."
+    ],
+    "effective_experimental_parameters": {
+      "max_output_tokens": 2000,
+      "max_input_guardrail": 2000,
+      "http_budget": 1,
+      "logical_budget": 1,
+      "retries": 0,
+      "concurrency": 1,
+      "request_timeout_seconds": 30,
+      "global_deadline_seconds": 45,
+      "fallback_model": null,
+      "synthesizer_enabled": false,
+      "require_parameters": true,
+      "zdr": true,
+      "data_collection": "deny",
+      "allow_fallbacks": false,
+      "max_price_input_usd_per_million": 0.15,
+      "max_price_output_usd_per_million": 0.6
+    },
+    "cost_estimate": {
+      "currency": "USD",
+      "input_tokens_for_estimate": 2000,
+      "output_tokens_for_estimate": 2000,
+      "configured_price_cap_estimate_usd": 0.0015,
+      "published_model_prices_usd_per_million": {
+        "input": 0.02,
+        "output": 0.2
+      },
+      "published_price_estimate_usd": 0.00044,
+      "within_authorized_budget": true,
+      "reasoning_included_in_output_cap": true
+    }
+  },
+  "synthetic_case": {
+    "case_id": "f09b3-synthetic-case",
+    "case_ref_sent_to_model": "caso-0001",
+    "cut": "09:00",
+    "segment": "Medio",
+    "rule_score": 0.44,
+    "active_rule": "R02",
+    "gray_zone": true,
+    "expected_category": "Requiere Seguimiento Menor",
+    "expected_human_escalation": true,
+    "persistent_identifiers_sent": false,
+    "real_fraud_labels_sent": false
+  },
+  "live_inference": {
+    "executed": true,
+    "run_id": "2fb32ed1eef8",
+    "invocation_id": "f5aa59084624412aa318d362c84e8f72",
+    "http_requests_emitted": 1,
+    "logical_invocations": 1,
+    "model_attempts": 1,
+    "retries": 0,
+    "fallback_invoked": false,
+    "synthesizer_invoked": false,
+    "http_status": 200,
+    "http_state": "respuesta_exitosa",
+    "http_latency_ms": 3245.204,
+    "logical_latency_ms": 3612.406,
+    "requested_model": "deepseek/deepseek-v4.1-flash-1017",
+    "model_reported_used": "deepseek/deepseek-v4.1-flash-1017",
+    "provider_reported": null,
+    "finish_reason": null,
+    "finish_reason_note": "Not captured/persisted by current app telemetry. Database stop_reason=ok denotes successful application validation, not the provider finish reason.",
+    "input_tokens": 648,
+    "output_tokens": 329,
+    "reasoning_tokens": 258,
+    "non_reasoning_output_tokens": 71,
+    "non_reasoning_output_tokens_method": "output_tokens - reasoning_tokens",
+    "actual_cost_usd": 0.00023568,
+    "estimated_cost_usd_at_configured_caps": 0.0002946,
+    "cost_within_authorized_budget": true,
+    "pydantic_valid": true,
+    "evidence_valid": true,
+    "semantic_category": "Requiere Seguimiento Menor",
+    "semantic_result_matches_expected": true,
+    "final_category": "Requiere Seguimiento Menor",
+    "final_source": "politica_hitl",
+    "human_escalation": true,
+    "confidence": 0.55,
+    "business_result": "expected gray case preserved for human review"
+  },
+  "persistence_and_observability": {
+    "postgres_run_state": "completado",
+    "postgres_llm_call_rows": 1,
+    "postgres_http_request_rows": 1,
+    "postgres_case_rows": 1,
+    "postgres_http_status": 200,
+    "postgres_structural_validity": true,
+    "postgres_evidence_validity": true,
+    "mlflow_correlated": true,
+    "mlflow_trace_id": "tr-083e6796764a22cb3fdb162d0b2c73b7",
+    "mlflow_trace_state": "OK",
+    "mlflow_span_names": ["f09b5_classifier", "openrouter_inference"],
+    "correlation_method": "run_id present in trace data; invocation_id joins PostgreSQL logical-call and HTTP rows"
+  },
+  "post_run_safety": {
+    "persistent_api_llm_mode": "off",
+    "persistent_api_llm_enabled": false,
+    "api_health_http": 200,
+    "postgres_healthy": true,
+    "mlflow_healthy": true,
+    "airflow_api_healthy": true,
+    "dags_paused": {
+      "fraudguard_cortes": true,
+      "fraudguard_monitoreo_diario": true
+    },
+    "published_ports_loopback_only": true,
+    "second_inference_attempted": false
+  },
+  "causal_limitations": {
+    "compared_with_f09b3": "F09-B3 used output cap 300 and reasoning effort low; F09-B5 changed output cap to 2000 and effort to medium simultaneously.",
+    "single_parameter_attribution": false,
+    "note": "Observed operational improvement cannot be attributed to either configuration change alone; F09-B4 persistence repairs also intervened."
+  },
+  "historical_benchmarks_overwritten": false,
+  "real_inference_count_this_phase": 1,
+  "llm_disabled_after_test": true,
+  "dags_paused_after_test": true,
+  "commits_or_push": false
+}

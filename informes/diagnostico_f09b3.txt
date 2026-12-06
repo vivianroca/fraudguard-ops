@@ -1,0 +1,126 @@
+F09-B3 — Controlled Live Inference
+Fecha: 2026-12-05
+Rama: dev
+Estado: UNA SOLICITUD REAL EJECUTADA; respuesta estructurada inválida y persistencia de caso bloqueada.
+
+## Resumen de prevalidación
+
+- Rama verificada: dev.
+- OpenRouter permanece apagado (`FRAUDGUARD_LLM=off`). La clave está configurada en el entorno; su valor no se leyó en consola ni se documenta aquí.
+- Ambos DAGs (`fraudguard_cortes`, `fraudguard_monitoreo_diario`) aparecen pausados.
+- Se creó `informes/schema_pre_f09b3.sql` antes de migrar. Es un respaldo schema-only, sin filas de datos; Git ignora `informes/`.
+- Se ejecutó `scripts/migrate_f09b2_transport.py` con LLM apagado. PostgreSQL confirma la tabla `solicitudes_http_llm` y la columna `llamadas_llm.invocacion_id`. La migración fue aditiva y preservó filas existentes.
+- Se construyó la imagen API y se recreó únicamente el servicio `api` con `--no-deps --force-recreate`. No se recrearon ni reiniciaron otros servicios y no se modificaron volúmenes.
+- La API responde en `http://127.0.0.1:8001/health` con HTTP 200. Estado funcional: degradado por LLM apagado; PostgreSQL y MLflow están disponibles y los datos reportados son sintéticos.
+- MLflow responde en el puerto local 5002; Airflow responde en 8080; PostgreSQL está saludable en 5433. Los puertos publicados observados están ligados a 127.0.0.1.
+- La imagen desplegada importa `BudgetedSyncTransport` y `BudgetedAsyncTransport`; la configuración activa informa presupuesto HTTP 1, llamadas lógicas 1, retries 0 y concurrencia 1.
+- `docker compose config -q` pasó antes del despliegue.
+
+## Migración y esquema
+
+Respaldo previo: `informes/schema_pre_f09b3.sql` (9.006 bytes, contiene definición de `llamadas_llm`; no contenía la tabla nueva antes de migrar).
+
+Evidencia posterior: PostgreSQL devuelve `solicitudes_http_llm` para `to_regclass` y `invocacion_id` para la consulta de columnas de `llamadas_llm`.
+
+La migración se ejecutó con el API anterior todavía activo y sin inferencia. Después se reconstruyó y recreó solo API. No se alteró el run histórico `dc8909e2d08b` ni se borraron registros.
+
+## Configuración experimental preparada
+
+En `.env` (ignorado por Git) quedaron configurados temporalmente:
+
+- Principal: `deepseek/deepseek-v4.1-flash-1017`.
+- Respaldo: `z-ai/glm-5.3-flash`.
+- `FRAUDGUARD_LLM=off` hasta recibir autorización.
+- `FRAUDGUARD_LLM_MAX_HTTP_REQUESTS_PER_RUN=1`.
+- `FRAUDGUARD_LLM_MAX_CALLS_PER_RUN=1`.
+- `FRAUDGUARD_LLM_MAX_RETRIES=0`.
+- `FRAUDGUARD_LLM_MAX_CONCURRENCY=1`.
+- Entrada máxima configurada: 2.000 bytes de prompt según el guardrail actual; salida máxima: 300 tokens.
+- Timeout por petición: 30 s; deadline total: 45 s.
+
+Se preservaron `require_parameters=true`, `zdr=true`, `data_collection=deny`, `allow_fallbacks=false` y los límites de precio configurados (USD 0,15/M tokens de entrada y USD 0,60/M de salida). El método de salida estructurada del modelo principal está configurado como `json_schema`; el modelo de respaldo no será llamado en esta fase.
+
+## Caso sintético y resultado esperado
+
+Se construyó y validó en memoria un único `AuditorOutput` con identificador técnico sintético `f09b3-synthetic-case`, corte `09:00`, cliente sintético, segmento medio, historial de 180 días, dos transacciones ficticias y un hallazgo moderado R02. `decidir_por_reglas(...)` devolvió `None`, confirmando que el caso está en zona gris y que el agente Clasificador usaría el dictamen LLM.
+
+Resultado semántico esperado definido antes de inferir: `Requiere Seguimiento Menor`, escalamiento humano y nunca descarte automático con señales ambiguas. La clasificación obtenida se comparará con este resultado; una salida estructuralmente válida no se considerará automáticamente correcta.
+
+El prompt sintético tiene 1.938 bytes frente al guardrail de 2.000. La prueba local verificó que no incluye el ID persistente sintético de cliente ni los IDs de transacción; utiliza el alias opaco `caso-0001`. No se incluyó `isFraud` ni etiqueta real.
+
+## Estimación de costo previa
+
+OpenRouter publica para DeepSeek V4.1 Flash 1017 USD 0,02/M tokens de entrada y USD 0,20/M tokens de salida. Con 2.000 tokens de entrada y 300 de salida, esa tarifa publicada estima USD 0,00010.
+
+Para un límite conservador se usaron los máximos de precio ya configurados por solicitud: (2.000 × 0,15 + 300 × 0,60) / 1.000.000 = **USD 0,00048**. Está por debajo del presupuesto autorizado de USD 0,01. La estimación depende de los precios y de la aplicación efectiva de los topes de OpenRouter; el costo real, si se autoriza, se verificará en la respuesta y telemetría.
+
+Referencias oficiales consultadas el 2026-12-05:
+- https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017
+- https://openrouter.ai/z-ai/glm-5.3-flash
+
+## Matriz de validación
+
+| Control | Resultado | Evidencia |
+|---|---|---|
+| Rama `dev` | Aprobado | `git branch --show-current` devolvió `dev`. |
+| LLM apagado | Aprobado | `.env` y proceso API informan modo `off` / LLM deshabilitado. |
+| DAGs pausados | Aprobado | Airflow reporta `is_paused=True` para los dos DAGs. |
+| Respaldo de esquema previo | Aprobado | `informes/schema_pre_f09b3.sql`, schema-only. |
+| Migración aditiva | Aprobado | Tabla y columna comprobadas en PostgreSQL. |
+| Recreación acotada | Aprobado | Solo `api` se reconstruyó/recreó. |
+| Salud y conectividad | Aprobado | API 200, MLflow `OK`, Airflow 200 y PostgreSQL saludable. |
+| Transporte hard budget desplegado | Aprobado | Import de ambas envolturas HTTPX y configuración 1/1/0/1 en API. |
+| Autenticación local | Aprobado | `/bandeja`: anónimo 401, credencial inválida 401, analista 200, administrador 200. |
+| Caso gris sintético | Aprobado | Regla determinista devuelve `None`; prompt 1.938 bytes y sin IDs persistentes. |
+| Inferencia real | Ejecutada | Una solicitud autorizada al modelo principal, HTTP 200; no se emitió otra. |
+| Respuesta estructurada | Fallida | La salida excedió la validación Pydantic; 300/300 tokens de salida reportados como razonamiento. |
+| Evidencia | No evaluada | No hubo objeto estructurado válido que validar. |
+| Resultado semántico/de negocio | No evaluado | El guardrail de respuesta inválida falló al registrarse antes de completar HITL. |
+| Tokens, proveedor, costo y latencia reales | Parcial | Tokens/costo/latencias disponibles; proveedor no informado. |
+| Correlación PostgreSQL/MLflow | Aprobada con error | Request e intento lógico correlacionan; MLflow traza `ERROR` por el fallo de auditoría. |
+
+## Conteo previo a autorización
+
+- Invocaciones lógicas F09-B3: 0.
+- Intentos de modelo F09-B3: 0.
+- Solicitudes HTTP de inferencia F09-B3: 0.
+- Inferencias reales: 0.
+- Modelo de respaldo invocado: no.
+- Sintetizador ejecutado: no.
+- Pruebas externas de inferencia: no.
+
+## Resultado posterior a la autorización
+
+Se recibió autorización explícita y se ejecutó una única solicitud en un proceso efímero del Clasificador. El proceso recibió `FRAUDGUARD_LLM=on` solo para esa ejecución y el modelo de respaldo se dejó vacío en su entorno; el `.env` y el servicio API persistente permanecieron en modo `off`. No se llamó al Sintetizador.
+
+- Run sintético: `d02271480acd`.
+- Invocación lógica e intento registrados: uno (`invocacion_id=1434d2a900fd422483c2577910899d10`).
+- Emisiones HTTP: una, secuencia 1, HTTP 200, estado `respuesta_exitosa`; no se observaron retries ni otra solicitud.
+- Modelo solicitado y reportado como utilizado: `deepseek/deepseek-v4.1-flash-1017`. Proveedor: no disponible en metadatos.
+- Uso: 648 tokens de entrada, 300 de salida, 300 de razonamiento; latencia lógica 2.999,8 ms y transporte 2.602,6 ms.
+- Costo reportado por OpenRouter: USD 0,000173328; estimación con topes locales: USD 0,0002772. Ambos están debajo de USD 0,01.
+- Validación estructural: **fallida** (`stop_reason=invalida`, `validez_estructural=false`). Evidencia no validada (`validez_evidencia=null`). El uso reportado consumió los 300 tokens de salida como razonamiento; no se guardó ni expuso el texto de respuesta.
+- Validación semántica/de negocio: **no evaluada**. El agente no llegó a producir dictamen porque falló el registro del guardrail antes de completar el fallback HITL.
+- Correlación MLflow: run asociado a `tr-e8fe3b87102bb5f454a01ffd7543232b`, estado `ERROR`, con dos spans: raíz de Clasificador en error y `openrouter_inference` en OK.
+
+### Causa del bloqueo de persistencia
+
+La respuesta inválida activó el guardrail `invalid_or_mismatched_response`. Al auditarlo en `llamadas_llm.stop_reason`, PostgreSQL rechazó `guardrail:invalid_or_mismatched_response`: la columna existente es `VARCHAR(32)` y el valor supera esa longitud. El `DataError` interrumpió al Clasificador antes del fallback determinista y de persistir el caso. Evidencia del run: paso Clasificador `error`, cero filas en `casos`, una fila lógica y una solicitud HTTP emitida; ejecución `error`.
+
+Se requiere una migración correctiva aditiva que amplíe `llamadas_llm.stop_reason` (por ejemplo, a `VARCHAR(64)` o `TEXT`) y pruebas deterministas para confirmar que un guardrail de salida inválida permite completar el fallback HITL. No se aplicó esa migración ni se reintentó la inferencia para preservar evidencia y respetar el límite autorizado.
+
+### Estado seguro al cierre
+
+- El proceso efímero terminó; `.env` y el API persistente están `FRAUDGUARD_LLM=off` / `llm_enabled=false`.
+- No hubo retry, fallback ni llamada a GLM; el Sintetizador no se ejecutó.
+- Ambos DAGs siguen pausados. El run histórico `dc8909e2d08b` permanece intacto.
+- El smoke test es **fallido/incompleto**. No repetir una inferencia hasta corregir el campo de auditoría y verificar la ruta HITL con pruebas deterministas.
+
+## Riesgos residuales
+
+- El límite intercepta envíos HTTP de la aplicación a través del transporte HTTPX desplegado; acciones internas posteriores a la recepción por OpenRouter no son visibles desde FraudGuard.
+- Una conexión ya emitida no se puede retirar. El smoke usa timeout y deadline acotados; la respuesta tardía no debe aceptarse.
+- Los metadatos de costo, tokens y proveedor dependen de los campos devueltos por OpenRouter/proveedor.
+- La prueba sintética valida el guardrail y el contrato sobre un caso, no exactitud estadística ni resistencia general a prompt injection.
+
+No se realizaron commits ni push.

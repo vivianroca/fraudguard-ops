@@ -1,0 +1,103 @@
+DIAGNÓSTICO DE FRAUDGUARD OPS
+Fecha de revisión: 2026-12-05
+Rama revisada: dev
+
+1. REPOSITORIO Y ESTADO
+
+- La rama activa es dev y el árbol de trabajo estaba limpio durante la inspección.
+- El repositorio contiene el código de la aplicación, dos DAGs de Airflow, configuración de reglas, scripts, pruebas, documentación y datos de demostración.
+- No aparecen en el árbol un AGENTS.md, un Makefile ni una configuración específica de Codex.
+- La inspección fue de solo lectura: no se modificaron archivos, instalaron dependencias, ejecutaron pruebas o servicios, ni consumieron APIs externas.
+
+2. OBJETIVO Y ARQUITECTURA
+
+FraudGuard Ops procesa reportes periódicos de alertas transaccionales, prioriza casos para revisión humana y registra las decisiones del analista para medir el sistema.
+
+Flujo principal:
+1. Airflow programa los cortes de lunes a viernes a las 09:00, 12:00 y 16:00.
+2. FastAPI recibe el reporte desde la bandeja, como archivo CSV o mediante una solicitud de Airflow.
+3. Cuatro agentes ejecutan el análisis: Ingesta, Auditor, Clasificador y Sintetizador.
+4. PostgreSQL guarda ejecuciones, casos, llamadas al LLM y decisiones humanas.
+5. MLflow mantiene trazas, métricas y el registro del modelo de riesgo.
+
+Airflow llama a la API; no importa la lógica de negocio. Reglas y modelo gestionan los casos claros. El LLM se reserva para la zona gris; si no está disponible, esos casos quedan para el analista y el informe usa una plantilla.
+
+3. TECNOLOGÍAS Y DEPENDENCIAS
+
+- Python 3.12 o posterior, declarado en pyproject.toml.
+- API y validación: FastAPI, Uvicorn, Pydantic y python-multipart.
+- Datos y ML: pandas, NumPy, PyArrow, scikit-learn y joblib.
+- Persistencia: SQLAlchemy, PostgreSQL mediante psycopg[binary]; SQLite para ejecución local y pruebas.
+- IA: LangChain, langchain-openrouter y OpenRouter.
+- Seguimiento y registro de modelos: MLflow.
+- Orquestación: Airflow 3.3.2, con imagen Python 3.12.
+- Contenedores: Docker Compose.
+
+Las versiones exactas de las dependencias Python están fijadas en docker/api/requirements.txt. pyproject.toml declara el nombre, versión 1.0.0, Python mínimo y opciones de pytest, pero no fija las dependencias.
+
+4. MODELOS, DATOS Y AGENTES
+
+Modelo de fraude: HistGradientBoostingClassifier de scikit-learn. El entrenamiento se define en risk_model.py y data_prep.py, usando un corte temporal de validación. MLflow sirve el modelo registrado como alias @campeon; el código contempla una copia local como respaldo.
+
+Fuentes de datos:
+- La demo versionada contiene reportes CSV sintéticos, perfiles y listas de bloqueo en Parquet/JSON, además de scores precalculados.
+- El flujo de preparación contempla train_transaction.csv y train_identity.csv del conjunto IEEE-CIS de Kaggle. Esos datos reales y sus artefactos procesados no están en el repositorio.
+- La etiqueta isFraud se conserva para entrenamiento y evaluación; según la documentación, no se envía a los agentes.
+
+Agentes implementados:
+- Ingesta: valida CSV, anonimiza identificadores y segmenta casos.
+- Auditor: compara historial, listas de bloqueo, anomalías y scores del modelo.
+- Clasificador: aplica umbrales y política de confianza; puede consultar el LLM para casos grises.
+- Sintetizador: produce el informe ejecutivo con LLM o plantilla.
+
+El código también implementa registro de revisiones humanas, métricas, reintentos y modelo de respaldo para llamadas LLM. La documentación identifica como pendientes un DAG semanal de reentrenamiento con promoción de candidatos y un servidor MCP para herramientas del analista.
+
+5. DOCKER Y SERVICIOS
+
+docker-compose.yaml define:
+- db: PostgreSQL para la aplicación, puerto local 5433.
+- mlflow: servidor en el puerto 5000.
+- bootstrap: registra el modelo inicial si hay un modelo entrenado disponible.
+- api: FastAPI, puerto 8000.
+- airflow-db: PostgreSQL separado para metadatos de Airflow.
+- airflow-permisos y airflow-init: preparación de volumen y base de Airflow.
+- airflow-apiserver, airflow-scheduler y airflow-dag-processor: servicios de Airflow, con interfaz en el puerto 8080.
+
+Se definen volúmenes persistentes para las bases, logs, artefactos de MLflow, autenticación de Airflow y caché del modelo. Docker Compose monta ./data en la API; si no hay datos procesados, la configuración contempla usar demo/data.
+
+6. VARIABLES DE ENTORNO
+
+El archivo .env.example lista las variables configurables. Este informe no incluye valores de credenciales.
+
+Variables del ejemplo:
+- LLM: OPENROUTER_API_KEY, FRAUDGUARD_MODELO, FRAUDGUARD_MODELO_RESPALDO, FRAUDGUARD_LLM_TIMEOUT_S, FRAUDGUARD_LLM_MAX_RETRIES, FRAUDGUARD_LLM.
+- Base de la aplicación: FRAUDGUARD_DB_USER, FRAUDGUARD_DB_PASSWORD.
+- Airflow: AIRFLOW_DB_USER, AIRFLOW_DB_PASSWORD, AIRFLOW_ADMIN_PASSWORD, AIRFLOW_JWT_SECRET.
+- Anonimización: FRAUDGUARD_HASH_SALT.
+
+El código también admite FRAUDGUARD_DATA_DIR, FRAUDGUARD_DEMO_SI_FALTAN_DATOS, FRAUDGUARD_AUDIT_DB, FRAUDGUARD_DB_URL, FRAUDGUARD_SO_METODO, FRAUDGUARD_CACHE_MODELO, MLFLOW_TRACKING_URI, FRAUDGUARD_MLFLOW_EXPERIMENTO, FRAUDGUARD_MODELO_REGISTRADO y FRAUDGUARD_API_URL. Compose asigna directamente algunas variables internas de MLflow y Airflow.
+
+7. COMPATIBILIDAD CON macOS ARM64
+
+El repositorio no fija una plataforma Docker como linux/amd64 y no incluye dependencias obviamente exclusivas de x86 en los archivos inspeccionados. El Dockerfile parte de python:3.12.12-slim-bookworm; varias dependencias tienen componentes binarios, por lo que la compatibilidad práctica depende de que sus versiones e imágenes tengan soporte para ARM64.
+
+La compatibilidad de las imágenes publicadas no se verificó contra registros externos. Conviene revisar especialmente las imágenes de Airflow y MLflow, y resolver cualquier fallo de arquitectura de Docker antes del primer arranque. Para la ruta local sin contenedores, scikit-learn y sus dependencias nativas también pueden influir en la instalación.
+
+8. PLAN PARA LEVANTARLO LOCALMENTE
+
+La ruta documentada usa Docker Compose y la demo sintética, por lo que no requiere descargar el conjunto Kaggle. Pasos recomendados:
+1. Comprobar Docker Desktop con soporte Apple Silicon y Compose v2.
+2. Crear .env a partir de .env.example y sustituir los valores de ejemplo por secretos locales. La clave de OpenRouter es opcional.
+3. Confirmar que los puertos 8000, 5000, 8080 y 5433 estén libres.
+4. Revisar la disponibilidad ARM64 de las imágenes Docker configuradas.
+5. Iniciar el conjunto mediante el comando documentado: docker compose up -d --build.
+6. Comprobar la salud de la API en localhost:8000/health y acceder a /docs; MLflow y Airflow quedan en los puertos 5000 y 8080.
+7. Para probar el flujo, usar los cortes de demo y la guía de cinco pasos del README. Sin clave LLM, el modo determinista permite continuar con derivación a revisión humana.
+
+Si se necesita entrenar con IEEE-CIS, el README describe una ruta aparte para preparar datos; esos archivos no forman parte del clon.
+
+9. OBSERVACIONES PARA CONTINUAR CON CODEX
+
+- CLAUDE.md contiene reglas de arquitectura que conviene conservar como contexto del proyecto: mantener la lógica en src/fraudguard, no exponer etiquetas reales al LLM y evitar que MLflow o el proveedor de LLM bloqueen la API.
+- La documentación describe el modelo de riesgo como disponible vía MLflow, pero la demo incluida usa scores precalculados; el arranque inicial puede no registrar un modelo entrenado si faltan los artefactos reales.
+- Los comandos de README asumen una configuración .env que debe crearse localmente antes de levantar Compose.

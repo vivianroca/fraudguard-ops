@@ -1,0 +1,83 @@
+F09-B5 — Reintento controlado de inferencia real
+Fecha: 2026-12-05
+Rama: dev
+
+## Resumen
+
+Se ejecutó la única inferencia real autorizada al modelo `deepseek/deepseek-v4.1-flash-1017`, con el caso gris sintético F09-B3 y el agente Clasificador únicamente. El proveedor respondió HTTP 200. La salida pasó Pydantic y validación de referencias de evidencia. La sugerencia fue `Requiere Seguimiento Menor`; la política mantuvo revisión humana. PostgreSQL registró una invocación, una solicitud HTTP, un caso y la ejecución completada. MLflow registró la traza correlacionada en estado `OK`.
+
+No hubo retries ni fallback, el Sintetizador no se ejecutó y no se emitió una segunda solicitud. La API persistente quedó con LLM apagado; ambos DAGs siguen pausados.
+
+## Compatibilidad, configuración y costo previos
+
+El catálogo oficial de OpenRouter muestra soporte para el parámetro `reasoning` en DeepSeek V4.1 Flash 1017 y Structured Outputs JSON Schema. La referencia del SDK Python muestra el valor `reasoning: {"effort": "medium"}`; `langchain-openrouter` del proyecto acepta y reenvía el campo. Se amplió el allowlist local del modelo principal para aceptar `medium` y se añadió una prueba de construcción del cliente sin llamada de red. El smoke confirma que el proveedor aceptó la petición, aunque el sistema no conserva un campo explícito con el effort reportado por el proveedor.
+
+Fuentes oficiales consultadas el 2026-12-05:
+
+- OpenRouter, [DeepSeek V4.1 Flash 1017](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017/): razonamiento y JSON Schema; tarifa publicada USD 0,02/M de entrada y USD 0,20/M de salida.
+- OpenRouter, [referencia del SDK Python para Chat](https://openrouter.ai/docs/client-sdks/python/api-reference/chat): ejemplo de `reasoning.effort=medium`.
+
+Configuración efectiva del contenedor efímero que hizo la única inferencia:
+
+| Parámetro | Valor |
+|---|---:|
+| Modelo | `deepseek/deepseek-v4.1-flash-1017` |
+| Reasoning effort | `medium` |
+| Tokens máximos de salida | 2.000 |
+| Límite de entrada existente | 2.000 (guardrail de bytes de prompt en la implementación actual) |
+| Presupuesto HTTP / lógico | 1 / 1 |
+| Retries / concurrencia | 0 / 1 |
+| Timeout / deadline global | 30 / 45 s |
+| Modelo de respaldo en el proceso experimental | vacío; no elegible |
+| Sintetizador | no invocado |
+| Controles de proveedor | `require_parameters=true`, `zdr=true`, `data_collection=deny`, `allow_fallbacks=false` y topes de precio preservados |
+
+Se estimó el costo antes de inferir con los máximos de precio configurados: `(2.000 × USD 0,15 + 2.000 × USD 0,60) / 1.000.000 = USD 0,0015`. Esto queda por debajo del presupuesto autorizado USD 0,01. El máximo de salida incluye razonamiento; ocultar razonamiento no desactiva su consumo.
+
+## Caso y resultado esperado
+
+Se reutilizó el mismo escenario sintético F09-B3: alerta `f09b3-synthetic-case`, corte `09:00`, segmento medio, score de reglas 0,44, dos transacciones sintéticas, historial de 180 días y hallazgo moderado R02. El prompt usó `caso-0001`; no se enviaron etiqueta real de fraude ni identificador persistente de cliente/transacción. La ruta determinista clasificó el caso como gris antes de invocar al modelo.
+
+Resultado esperado definido antes de la petición: `Requiere Seguimiento Menor` y escalamiento humano, sin descarte automático.
+
+## Resultado real
+
+| Validación | Resultado | Evidencia |
+|---|---|---|
+| Solicitud HTTP | HTTP 200; una solicitud emitida | PostgreSQL: una fila `solicitudes_http_llm`, `respuesta_exitosa`, `emitida=true`, status 200 |
+| Invocaciones / retries | 1 lógica, 1 intento, 1 request; cero retries | snapshot: `logical_invocations=1`, `logical_model_attempts=1`, `http_requests=1`, `reserved_requests=1` |
+| Modelo | Principal DeepSeek solicitado y reportado como usado | Registro `llamadas_llm`; proveedor no informado por metadatos |
+| Finish reason | No disponible | El código registra `stop_reason=ok` como estado de validación; no captura ni persiste el finish reason original de la respuesta. No se interpreta `ok` como finish reason del proveedor. |
+| Tokens | Entrada 648; salida 329; razonamiento 258; salida no razonamiento estimada 71 | Uso reportado por el SDK; `329 - 258 = 71` |
+| Estructura Pydantic | Válida | `validez_estructural=true`, `stop_reason=ok` |
+| Evidencia | Válida | `validez_evidencia=true`; referencias aceptadas por el validador del caso |
+| Clasificación de negocio | Coincide con el resultado esperado | Sugerencia LLM `Requiere Seguimiento Menor` |
+| HITL | Aplicado | Categoría final `Requiere Seguimiento Menor`, fuente `politica_hitl`, `escalado_humano=true`; confianza 0,55 bajo el umbral para decisión automática |
+| Persistencia del caso | Completada | Una fila `casos`, con dictamen HITL |
+| Estado de ejecución | Completado | Una fila `ejecuciones`, `estado=completado`, `llm_habilitado=true` para la ejecución experimental |
+| PostgreSQL ↔ MLflow | Correlacionados | Run `2fb32ed1eef8`, invocación `f5aa59084624412aa318d362c84e8f72`; traza `tr-083e6796764a22cb3fdb162d0b2c73b7`, estado `OK`, spans `f09b5_classifier` y `openrouter_inference` |
+| Latencia | HTTP 3.245 ms; lógica LLM 3.612 ms | Solicitud HTTP y llamada lógica registradas por separado |
+| Costo | USD 0,00023568 reportado; USD 0,0002946 estimado con topes | La diferencia refleja tarifas efectivas frente a topes locales; ambas cantidades están debajo de USD 0,01 |
+
+No fue necesario activar fallback determinista por invalidez: el resultado estructurado y la evidencia fueron válidos. La política HITL sí intervino para mantener al analista en la decisión del caso gris.
+
+## Comparación con F09-B3 y límites causales
+
+En F09-B3, con salida máxima 300 y `low`, el proveedor reportó 300 tokens de razonamiento y no produjo una respuesta estructurada utilizable; el fallo de persistencia se corrigió en F09-B4. En F09-B5 se elevaron simultáneamente el máximo de salida a 2.000 y el effort a `medium`, y el resultado fue estructuralmente válido con 258 tokens de razonamiento y 71 tokens restantes para salida no razonamiento. No se puede atribuir causalmente la mejora a un solo parámetro porque ambos cambiaron a la vez; también difieren los estados del sistema tras la reparación de persistencia.
+
+## Estado seguro posterior
+
+- Contenedor efímero terminó después de la única inferencia; no queda proceso de inferencia activo.
+- API persistente: `FRAUDGUARD_LLM=off`, `llm_enabled=false`; `/health` HTTP 200. Su estado de salud aparece como degradado por LLM apagado, con PostgreSQL y MLflow conectados.
+- DAGs `fraudguard_cortes` y `fraudguard_monitoreo_diario`: pausados.
+- PostgreSQL, MLflow y Airflow API: healthy.
+- Puertos publicados en loopback: API `127.0.0.1:8001`, Airflow `127.0.0.1:8080`, PostgreSQL `127.0.0.1:5433`, MLflow `127.0.0.1:5002`.
+- El run fallido F09-B3 y los benchmarks históricos no fueron alterados. Los entregables F09-B5 son archivos nuevos.
+- No se realizaron commits ni push.
+
+## Riesgos residuales
+
+1. El finish reason original no se conserva en la auditoría actual; `stop_reason=ok` representa el éxito del parser/validador. No se repitió la solicitud para obtener ese dato.
+2. El proveedor no informó campo de proveedor en esta respuesta; el modelo reportado coincide con el solicitado.
+3. Una respuesta correcta en un caso sintético acredita operatividad de esta ruta, no precisión general, seguridad adversarial ni causalidad de los cambios de configuración.
+4. El contador limita solicitudes emitidas por la aplicación instrumentada; no permite observar reintentos o cómputo internos posteriores del proveedor.

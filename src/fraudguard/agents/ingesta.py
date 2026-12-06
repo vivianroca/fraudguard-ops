@@ -7,8 +7,8 @@ transaccional válido, detiene el flujo y solicita recarga al analista.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import io
-import re
 
 import pandas as pd
 
@@ -22,7 +22,6 @@ OPTIONAL = ["tarjeta_id", "producto", "tipo_tarjeta", "red_tarjeta", "region", "
 # Columnas que podrían traer PII en un export real: se eliminan o se hashean.
 ID_COLS = ["id_alerta", "corte", "cliente_id", "tarjeta_id", "dispositivo_id"]
 PII_DROP = ["nombre", "nombre_cliente", "email", "telefono", "direccion", "numero_tarjeta", "pan", "cuenta"]
-HEX16 = re.compile(r"^[0-9a-f]{16,64}$")
 SEG_ORDER = {"Bajo": 0, "Medio": 1, "Alto": 2}
 
 
@@ -30,7 +29,7 @@ class IngestaAgent(BaseAgent[IngestaInput, IngestaOutput]):
     nombre = "Agente 1 - Ingesta y Segmentación"
     input_model = IngestaInput
     output_model = IngestaOutput
-    herramientas_permitidas = ("pandas.read_csv", "validador_esquema", "anonimizador_sha256", "segmentador_riesgo")
+    herramientas_permitidas = ("pandas.read_csv", "validador_esquema", "anonimizador_hmac", "segmentador_riesgo")
 
     def _loggable_input(self, data: IngestaInput):
         return {"nombre_archivo": data.nombre_archivo, "corte_declarado": data.corte_declarado,
@@ -54,6 +53,8 @@ class IngestaAgent(BaseAgent[IngestaInput, IngestaOutput]):
                              "Verifique si la plataforma de monitoreo cambió el formato.")
         if df.empty:
             raise AgentError("El reporte no contiene transacciones.")
+        if len(df) > config.MAX_ROWS_PER_REPORT:
+            raise AgentError(f"El reporte supera el límite de {config.MAX_ROWS_PER_REPORT} filas.")
         if df["id_alerta"].nunique() != 1 or df["corte"].nunique() != 1:
             raise AgentError("El archivo mezcla varias alertas o cortes; debe contener un único corte.")
         corte = str(df["corte"].iloc[0])
@@ -70,15 +71,19 @@ class IngestaAgent(BaseAgent[IngestaInput, IngestaOutput]):
         if df["transaction_id"].duplicated().any():
             df = df.drop_duplicates("transaction_id")
 
-        self.use_tool("anonimizador_sha256")
+        self.use_tool("anonimizador_hmac")
         pii = [c for c in df.columns if c in PII_DROP]
         df = df.drop(columns=pii)
-        for col in ("cliente_id", "tarjeta_id", "dispositivo_id"):
-            if col in df.columns:
-                crudo = df[col].map(lambda v: not pd.isna(v) and not HEX16.match(str(v)))
-                if crudo.any():  # identificadores sin anonimizar -> SHA-256
-                    df.loc[crudo, col] = df.loc[crudo, col].map(_sha)
-                    pii.append(f"{col} (hasheado)")
+        if data.id_provenance == "raw":
+            for col in ("cliente_id", "tarjeta_id", "dispositivo_id"):
+                if col in df.columns:
+                    valid = df[col].notna()
+                    df.loc[valid, col] = df.loc[valid, col].map(_sha)
+                    if valid.any():
+                        pii.append(f"{col} (HMAC-SHA256)")
+        elif data.id_provenance not in ("hmac_sha256_v1", "sha256_legacy_v0", "demo_legacy_v0",
+                                        "synthetic_sha256_v1"):
+            raise AgentError("Procedencia de identificadores no permitida.")
         for c in OPTIONAL:
             if c not in df.columns:
                 df[c] = None
@@ -95,7 +100,7 @@ class IngestaAgent(BaseAgent[IngestaInput, IngestaOutput]):
                                         monto_total=round(float(g["monto"].sum()), 2), transacciones=txs))
         casos.sort(key=lambda c: (-SEG_ORDER[c.segmento], -c.monto_total))
         return IngestaOutput(id_alerta=str(df["id_alerta"].iloc[0]), corte=corte, n_transacciones=len(df),
-                             pii_removida=pii, casos=casos)
+                             pii_removida=pii, casos=casos, id_provenance=data.id_provenance)
 
 
 def segmentar_tx(df: pd.DataFrame) -> pd.Series:
@@ -115,7 +120,10 @@ def _escalar_por_volumen(seg: str, n: int) -> str:
 
 
 def _sha(v) -> str:
-    return hashlib.sha256(f"{config.HASH_SALT}|{v}".encode()).hexdigest()[:16]
+    if not config.HASH_SALT:
+        raise AgentError("FRAUDGUARD_HASH_SALT debe configurarse para HMAC-SHA256.")
+    key = hashlib.sha256(config.HASH_SALT.encode()).digest()
+    return hmac.new(key, str(v).encode(), hashlib.sha256).hexdigest()
 
 
 def _clean(r: dict) -> dict:

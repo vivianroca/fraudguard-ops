@@ -13,7 +13,9 @@ RUN useradd --create-home --uid 1000 app \
 
 WORKDIR /app
 COPY docker/api/requirements.txt /tmp/requirements.txt
-RUN pip install -r /tmp/requirements.txt
+RUN pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.14.1+cpu" \
+    && sed '/^torch==/d' /tmp/requirements.txt > /tmp/requirements-without-torch.txt \
+    && pip install -r /tmp/requirements-without-torch.txt
 
 COPY src/ /app/src/
 COPY config/ /app/config/

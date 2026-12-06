@@ -1,0 +1,23 @@
+{
+  "browser": "Google Chrome via Playwright",
+  "viewport": "1440x900",
+  "authenticated_ui": true,
+  "selected_run": true,
+  "single_case_visible": true,
+  "compare_mode_visible": true,
+  "two_case_selection": true,
+  "expanded_chat_visible": true,
+  "laptop_layout": {
+    "viewport": "1280x800",
+    "answer_font_px": 16,
+    "composer_visible": true,
+    "composer_top": 677.25,
+    "composer_bottom": 797.25,
+    "workspace_top": 413.25,
+    "workspace_bottom": 798.25,
+    "page_scroll_y": 0,
+    "history_internal_scroll": true
+  },
+  "investigation_posts": 0,
+  "page_errors": []
+}

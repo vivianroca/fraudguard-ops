@@ -7,15 +7,23 @@ Los segmentos Alto / Medio / Bajo se auditan en paralelo.
 from __future__ import annotations
 
 import json
+import hashlib
+import hmac
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timezone
 from functools import lru_cache
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from fraudguard import config, risk_model
 from fraudguard.agents.base import AgentError, BaseAgent
-from fraudguard.schemas import AuditorOutput, CasoAuditado, CasoSegmentado, Hallazgo, IngestaOutput, MetricasCaso
+from fraudguard.fraud_dna import (FraudDnaConfig, FraudDnaEngine, load_source, target_from_transaction,
+                                 unavailable_output)
+from fraudguard.fraud_network import analyze_windows
+from fraudguard.schemas import (AuditorOutput, CasoAuditado, CasoSegmentado, FraudDnaEvent, FraudDnaRunOutput,
+                                Hallazgo, IngestaOutput, MetricasCaso, NetworkAvailability)
 
 
 @lru_cache(maxsize=1)
@@ -40,10 +48,13 @@ class AuditorAgent(BaseAgent[IngestaOutput, AuditorOutput]):
                                "modelo_riesgo")
 
     def __init__(self, audit, run_id, perfiles: Optional[pd.DataFrame] = None, listas: Optional[dict] = None,
-                 usar_modelo: Optional[bool] = None):
+                 usar_modelo: Optional[bool] = None, fraud_dna_enabled: Optional[bool] = None,
+                 fraud_dna_engine: Optional[FraudDnaEngine] = None):
         super().__init__(audit, run_id)
         self._perfiles, self._listas = perfiles, listas
         self._usar_modelo = risk_model.disponible() if usar_modelo is None else usar_modelo
+        self._fraud_dna_enabled = config.DNA_ENABLED if fraud_dna_enabled is None else fraud_dna_enabled
+        self._fraud_dna_engine = fraud_dna_engine
 
     def _run(self, data: IngestaOutput) -> AuditorOutput:
         self.use_tool("consulta_base_historica")
@@ -64,7 +75,136 @@ class AuditorAgent(BaseAgent[IngestaOutput, AuditorOutput]):
             resultados = list(ex.map(lambda casos: [self.auditar(c) for c in casos], por_segmento.values()))
         auditados = {c.cliente_id: c for lote in resultados for c in lote}
         casos = [auditados[c.cliente_id] for c in data.casos]  # conserva el orden de ingesta
-        return AuditorOutput(id_alerta=data.id_alerta, corte=data.corte, casos=casos)
+        dna = self._fraud_dna(data)
+        self._log_dna_metrics(dna)
+        network = self._fraud_network(data)
+        self._log_network_metrics(network)
+        return AuditorOutput(id_alerta=data.id_alerta, corte=data.corte, casos=casos, fraud_dna=dna,
+                             fraud_network=network)
+
+    def _fraud_network(self, data: IngestaOutput) -> NetworkAvailability:
+        if not config.NETWORK_ENABLED:
+            return NetworkAvailability(status="DISABLED", reason="feature_flag_off")
+        if not config.DNA_EVENTS_PATH or not config.DNA_MANIFEST_PATH:
+            return NetworkAvailability(status="SOURCE_UNAVAILABLE", reason="complete_event_source_or_manifest_not_configured")
+        try:
+            events, manifest = load_source(config.DNA_EVENTS_PATH, config.DNA_MANIFEST_PATH)
+            expected_provenance = {
+                "hmac_sha256_v1": ("fraudguard_customer", "hmac_sha256_v1"),
+                "synthetic_sha256_v1": ("synthetic_fraud_dna", "synthetic_sha256_v1"),
+            }
+            if expected_provenance.get(data.id_provenance) != (
+                    manifest.identifier_namespace, manifest.pseudonymization_version):
+                return NetworkAvailability(status="SOURCE_UNAVAILABLE",
+                                           reason="target_identifier_namespace_not_linkable")
+            timestamps = [tx.fecha_hora for case in data.casos for tx in case.transacciones]
+            if not timestamps:
+                return NetworkAvailability(status="SOURCE_UNAVAILABLE", reason="empty_current_cut")
+            tz = ZoneInfo(config.DNA_INPUT_TIMEZONE)
+            as_of = min(ts.replace(tzinfo=tz) if ts.tzinfo is None else ts for ts in timestamps).astimezone(timezone.utc)
+            result = analyze_windows(
+                events, manifest, as_of, enabled=True,
+                max_nodes=config.NETWORK_MAX_NODES, max_edges=config.NETWORK_MAX_EDGES,
+                max_runtime_seconds=config.NETWORK_MAX_RUNTIME_SECONDS,
+                max_response_bytes=config.NETWORK_MAX_RESPONSE_BYTES,
+            )
+            if result.status == "AVAILABLE":
+                from fraudguard.fraud_network_store import persist_snapshot
+                for window in result.windows:
+                    if window.snapshot is not None:
+                        persist_snapshot(self.audit.engine, window.snapshot)
+            return result
+        except Exception:
+            # Graph failures remain isolated from rules, scores, category and HITL.
+            return NetworkAvailability(status="SOURCE_UNAVAILABLE", reason="source_or_snapshot_persistence_unavailable")
+
+    @staticmethod
+    def _log_network_metrics(result: NetworkAvailability) -> None:
+        from fraudguard import observabilidad
+        snapshots = [window.snapshot for window in result.windows if window.snapshot is not None]
+        with observabilidad.span("fraud_network_shadow", observabilidad.activo(),
+                                 agente="fraud_network", version_modelo="fraud-network-features-v1") as span:
+            observabilidad.salidas(span, fraud_network_status=result.status,
+                                    fraud_network_events=result.events_seen,
+                                    fraud_network_customers=result.customers_seen,
+                                    fraud_network_nodes=sum(len(s.nodes) for s in snapshots),
+                                    fraud_network_edges=sum(len(s.edges) for s in snapshots),
+                                    fraud_network_reason=result.reason)
+
+    def _fraud_dna(self, data: IngestaOutput) -> FraudDnaRunOutput:
+        if not self._fraud_dna_enabled:
+            return FraudDnaRunOutput(status="DISABLED", reason="feature_flag_off")
+        if not config.DNA_EVENTS_PATH or not config.DNA_MANIFEST_PATH:
+            return unavailable_output("complete_event_source_or_manifest_not_configured")
+        try:
+            events, manifest = load_source(config.DNA_EVENTS_PATH, config.DNA_MANIFEST_PATH)
+        except Exception:  # No incluir rutas locales, filas ni valores en errores/bitácoras.
+            return unavailable_output("source_load_or_contract_invalid")
+        engine = self._fraud_dna_engine or FraudDnaEngine(FraudDnaConfig(
+            min_observations=config.DNA_MIN_OBSERVATIONS,
+            min_history_days=config.DNA_MIN_HISTORY_DAYS,
+            stale_after_days=config.DNA_STALE_AFTER_DAYS,
+            window_min_observations=config.DNA_WINDOW_MIN_OBSERVATIONS,
+            min_source_coverage_days=config.DNA_MIN_SOURCE_COVERAGE_DAYS,
+        ))
+        gate = engine.validate(events, manifest)
+        if not gate.eligible:
+            return unavailable_output(";".join(gate.reasons), events_seen=gate.events_seen,
+                                     entities_seen=gate.entities_seen, missing_values=gate.missing_values,
+                                     source_id=manifest.source_id, source_version=manifest.source_version)
+        expected_provenance = {
+            "hmac_sha256_v1": ("fraudguard_customer", "hmac_sha256_v1"),
+            "synthetic_sha256_v1": ("synthetic_fraud_dna", "synthetic_sha256_v1"),
+        }
+        provenance = expected_provenance.get(data.id_provenance)
+        if provenance is None or provenance != (manifest.identifier_namespace, manifest.pseudonymization_version):
+            return unavailable_output("target_identifier_namespace_not_linkable", events_seen=gate.events_seen,
+                                     entities_seen=gate.entities_seen, missing_values=gate.missing_values,
+                                     source_id=manifest.source_id, source_version=manifest.source_version)
+        try:
+            tz = ZoneInfo(config.DNA_INPUT_TIMEZONE)
+            targets = []
+            for case in data.casos:
+                for tx in case.transacciones:
+                    timestamp = tx.fecha_hora
+                    if timestamp.tzinfo is None:
+                        timestamp = timestamp.replace(tzinfo=tz)
+                    timestamp = timestamp.astimezone(timezone.utc)
+                    event_id = _dna_target_event_id(self.run_id, tx.transaction_id, data.id_provenance)
+                    targets.append(target_from_transaction(
+                        event_id=event_id, entity_id=case.cliente_id, event_time=timestamp,
+                        amount=float(tx.monto), product=tx.producto, card_id=tx.tarjeta_id,
+                        device_id=tx.dispositivo_id,
+                        region_id=None if tx.region is None else str(tx.region), manifest=manifest))
+        except Exception:
+            return unavailable_output("target_time_or_identifier_invalid", events_seen=gate.events_seen,
+                                     entities_seen=gate.entities_seen, missing_values=gate.missing_values,
+                                     source_id=manifest.source_id, source_version=manifest.source_version)
+        result = engine.assess(events, manifest, targets)
+        if result.status != "AVAILABLE":
+            return result
+        try:
+            from fraudguard.fraud_dna_store import persist_shadow
+
+            persist_shadow(self.audit.engine, events, targets, result.assessments)
+        except Exception:
+            # Missing migration/observability must not change existing Auditor decisions or block the API.
+            return unavailable_output("shadow_persistence_schema_unavailable", events_seen=gate.events_seen,
+                                     entities_seen=gate.entities_seen, missing_values=gate.missing_values,
+                                     source_id=manifest.source_id, source_version=manifest.source_version)
+        return result
+
+    @staticmethod
+    def _log_dna_metrics(result: FraudDnaRunOutput) -> None:
+        from fraudguard import observabilidad
+
+        with observabilidad.span("fraud_dna_shadow", observabilidad.activo(),
+                                 agente="fraud_dna", version_modelo="fraud-dna-features-v1") as span:
+            observabilidad.salidas(span, fraud_dna_status=result.status,
+                                   fraud_dna_events=result.events_seen,
+                                   fraud_dna_entities=result.entities_seen,
+                                   fraud_dna_assessments=len(result.assessments),
+                                   fraud_dna_reason=result.reason)
 
     def auditar(self, caso: CasoSegmentado) -> CasoAuditado:
         cfg, reglas, listas = config.rules()["auditor"], config.rules()["reglas"], self._listas
@@ -159,6 +299,16 @@ def _rafaga(tx: pd.DataFrame, minutos: int, n: int) -> list[int]:
                 j += 1
             return ids[i:j + 1].astype(int).tolist()
     return []
+
+
+def _dna_target_event_id(run_id: str, transaction_id: int, provenance: str) -> str:
+    material = f"{run_id}|{transaction_id}".encode()
+    if provenance == "synthetic_sha256_v1":
+        return "syn_evt_" + hashlib.sha256(material).hexdigest()[:24]
+    if provenance == "hmac_sha256_v1" and config.HASH_SALT:
+        key = hashlib.sha256(config.HASH_SALT.encode()).digest()
+        return hmac.new(key, material, hashlib.sha256).hexdigest()
+    raise ValueError("target event identifier cannot be derived from configured provenance")
 
 
 def _r(v, nd: int = 2) -> Optional[float]:

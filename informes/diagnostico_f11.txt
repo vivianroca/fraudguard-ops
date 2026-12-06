@@ -1,0 +1,87 @@
+F11 — Selección operativa y aceptación end-to-end
+Fecha: 2026-12-05
+Rama: dev
+Resultado global: ACEPTACIÓN GENERATIVA BLOQUEADA POR CREDENCIAL AUSENTE
+
+RESUMEN
+
+Se consolidó la decisión provisional de modelos y se revisaron los hallazgos metodológicos F10. Se corrigió en el código fuente el nombre del límite de entrada para expresar que mide bytes UTF-8, conservando compatibilidad con la variable histórica. Se corrigió el harness auxiliar de F09-D y se verificaron sus artefactos persistidos en modo de solo lectura.
+
+La prevalidación sintética local pasó por Ingesta, Auditor, Clasificador y Sintetizador con un cliente mock que no hace conexiones. Confirmó un caso sin historial, escalamiento determinista a revisión humana y generación del reporte por plantilla. Los prompts medidos fueron 1.927 bytes para Clasificador y 947 bytes para Sintetizador. No hubo inferencias reales.
+
+La API desplegada no tiene OPENROUTER_API_KEY configurada y reporta LLM deshabilitado. Por ello se detuvo antes de enviar requests. No se puede declarar completada la aceptación del Clasificador ni del Sintetizador con generación real, ni su persistencia correlacionada en PostgreSQL/MLflow ni la entrega a la bandeja como resultado del run F11.
+
+1. SELECCIÓN DE MODELOS
+
+- Principal: deepseek/deepseek-v4.1-flash-1017, reasoning effort medium, salida máxima 2.000 tokens.
+- Respaldo: z-ai/glm-5.3-flash.
+- Challenger experimental: qwen/qwen4-35b-a3b.
+- GLM alcanzó el mayor score exploratorio en F10 para el Clasificador: 92,96; DeepSeek obtuvo 92,28 y Qwen 89,79. Se mantiene DeepSeek como principal por continuidad operativa y validaciones F09-B5/F09-D.
+- No se afirma superioridad estadística: cinco casos para Clasificador y dos para Sintetizador no forman una muestra suficiente. La configuración de reasoning tampoco fue homogénea entre modelos en F10.
+- La decisión y configuración reproducible están en informes/model_selection_decision.md. Los artefactos originales F10 permanecen intactos.
+
+2. REVISIÓN METODOLÓGICA
+
+CL03: el objetivo preregistrado fue “Posible Fraude Confirmado”, con R04 y evidencia métrica/R04. La regla activa R04 pesa 0,15, mientras el umbral determinista de fraude es 0,60; aislada, R04 respalda anomalía que razonablemente puede quedar en seguimiento. Los tres modelos sugirieron “Requiere Seguimiento Menor”. Es una explicación plausible del desacuerdo común y una señal de revisar la justificación del fixture en una fase futura. No se cambiaron etiquetas, prompts, reglas ni umbrales. La discrepancia original se conserva.
+
+CL05: la expectativa preregistrada fija indicaba falso positivo sin HITL. Qwen sugirió falso positivo con confianza 0,82. La política vigente requiere 0,85 para aceptar esa salida, así que la política determinista la escaló a revisión humana. Hubo discordancia con la expectativa preregistrada fija, pero cumplimiento con la fórmula HITL de producción. El benchmark F10 conserva ambas lecturas y no fue editado.
+
+3. CONFIGURACIÓN Y COSTO PREVIOS
+
+Límites del ensayo solicitado: dos requests HTTP globales, dos llamadas lógicas, retries 0, concurrencia 1, salida 2.000, timeout 30 s y deadline 45 s. La prueba prevista deshabilitaría el respaldo generativo dentro del proceso aislado, sin cambiar el modelo de respaldo operativo.
+
+Configuración de privacidad preservada en el código: ZDR=true, data_collection=deny, require_parameters=true, allow_fallbacks=false, precio máximo USD 0,15/M entrada y USD 0,60/M salida.
+
+Estimación conservadora: 2.000 tokens de entrada y 2.000 de salida por request dan USD 0,0015 por request y USD 0,003 por ambos; debajo del presupuesto de USD 0,01. La entrada del guardrail es bytes, no tokens. El conteo real del tokenizer y el costo real solo se conocen de una respuesta del proveedor.
+
+Preflight usando el mismo pipeline con cliente de captura mock:
+
+Componente       Prompt UTF-8       Esquema JSON Pydantic
+Clasificador     1.927 bytes        1.164 bytes
+Sintetizador       947 bytes          789 bytes
+
+Ambos prompts están bajo el límite de 2.000 bytes. Se procesó un CSV sintético de una transacción para cliente sin historial. La prueba mock devolvió deliberadamente ausencia de respuesta del modelo: Clasificador terminó en “Requiere Seguimiento Menor”, fuente politica_hitl, HITL=true; Sintetizador terminó con resumen_fuente=plantilla. Esto es fallback determinista de preflight y no éxito generativo. El run temporal usó SQLite y no alteró PostgreSQL de producción.
+
+4. BLOQUEO Y ESTADO DE INFRAESTRUCTURA
+
+- La API reporta estado degradado, PostgreSQL=true, MLflow=true, LLM=false y motivo de falta de OPENROUTER_API_KEY.
+- La credencial no está presente en el entorno efectivo de la API. No se leyó ni se imprimió ningún valor secreto.
+- Requests reales emitidos: 0 de 2 autorizados. Costo real: USD 0.
+- Servicios: API y PostgreSQL saludables; MLflow saludable; Airflow API saludable. La API se declara degradada únicamente por LLM deshabilitado.
+- Puertos locales: API http://localhost:8001/docs; Airflow http://localhost:8080; MLflow http://localhost:5002; PostgreSQL localhost:5433.
+- Los puertos publicados observados están enlazados a 127.0.0.1.
+- DAG fraudguard_cortes: pausado. DAG fraudguard_monitoreo_diario: pausado.
+- No se recrearon servicios ni se cambió .env. El cambio del alias de bytes está en el código fuente local y fue validado en regresión, pero la imagen persistente de API no se reconstruyó.
+
+5. REGRESIÓN OFFLINE
+
+Comando ejecutado con LLM apagado, clave vacía en el proceso de pruebas, límites de prueba explícitos para ejercitar los mocks de retries/fallback y sin dependencias Docker:
+
+docker compose run --rm --no-deps -e FRAUDGUARD_LLM=off -e OPENROUTER_API_KEY= -e FRAUDGUARD_LLM_MAX_CALLS_PER_RUN=6 -e FRAUDGUARD_LLM_MAX_HTTP_REQUESTS_PER_RUN=6 -e FRAUDGUARD_LLM_MAX_CONCURRENCY=4 -v $PWD:/app api python -m pytest -q tests tests/security
+
+Resultado: 108 aprobadas, 0 fallidas, 2 omitidas. Las omitidas son pruebas marcadas para compatibilidad PostgreSQL explícita con FRAUDGUARD_TEST_POSTGRES=1. El conjunto usó fixtures/mocks y no hizo conexiones externas. La primera ejecución con límites de producción 1/1/1 falló siete pruebas que esperan retries, respaldo o concurrencia; al repetir con límites de prueba aislados, todas las pruebas restantes aprobaron. No se alteraron las aserciones para obtener el resultado.
+
+6. CORRECCIÓN DEL HARNESS F09-D
+
+Se añadió scripts/verify_f09d_synth.py. La verificación anterior asumía que ClasificadorOutput contenía el reporte del Sintetizador; ese contrato solo contiene dictamenes. El harness corregido obtiene la decisión del run F09-B5 desde casos y el informe desde ejecuciones.informe_markdown, sin mutaciones ni llamadas externas.
+
+Verificación de solo lectura aprobada: run fuente 2fb32ed1eef8 completado con un caso; run Sintetizador 876e7e14f17c completado; categoría del reporte coincide con la clasificación fuente; Markdown persistido coincide con el archivo y SHA-256 a0eb1dfae5451a9b2ebfd933bc52ef4e6bb9ebd4a3866342ebe2c4fd8d8e402b.
+
+7. CAMBIOS F11
+
+- src/fraudguard/config.py: FRAUDGUARD_LLM_MAX_INPUT_BYTES_UTF8 nuevo nombre; la variable vieja se lee como fallback y el alias Python anterior se conserva.
+- src/fraudguard/llm.py: la validación consulta el nuevo nombre explícito; la unidad es bytes UTF-8.
+- .env.example: configuración documentada para DeepSeek/GLM/Qwen, reasoning medium, 2.000 tokens de salida, límites 2/2 y LLM apagado.
+- tests/security/test_f08c.py y tests/security/test_baseline.py: pruebas apuntan al nombre nuevo y comprueban compatibilidad del alias Python.
+- scripts/verify_f09d_synth.py: harness de verificación de solo lectura corregido.
+- informes/model_selection_decision.md, informes/architecture_current.md, informes/end_to_end_acceptance.json y este diagnóstico.
+
+Los cambios de trabajo preexistentes de fases anteriores permanecen; no se limpiaron ni atribuyeron a F11. Rama dev; sin commits ni push. Los archivos de informes están excluidos por .gitignore.
+
+8. RESULTADO DE ACEPTACIÓN Y ACCIÓN PENDIENTE
+
+La integración determinista de extremo a extremo pasó en preflight mock, pero la aceptación F11 con generación real queda bloqueada. No se puede afirmar éxito real de Clasificador/Sintetizador, correlación de sus requests en PostgreSQL/MLflow ni estado de la bandeja para esta ejecución.
+
+Para continuar, configurar OPENROUTER_API_KEY manualmente en el .env local y solicitar repetir F11. Mantener los DAGs pausados y FRAUDGUARD_LLM=off hasta que se confirme la nueva prevalidación. Al completar la siguiente ejecución, dejar el LLM apagado otra vez.
+
+Acuerdo final: no se realizaron inferencias reales; ambos DAGs continúan pausados; las fases F10 y anteriores no se sobrescribieron; no hubo commit ni push.
