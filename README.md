@@ -3,7 +3,9 @@
 > **F16 local frontend demo:** see [docs/frontend.md](docs/frontend.md) for isolated macOS Docker startup, URLs, demo authentication, and safe shutdown. API/frontend contracts are listed in [docs/frontend_api_contracts.md](docs/frontend_api_contracts.md).
 
 **Prototipo de triaje multiagente de alertas de fraude.** Proyecto final de Product Development
-(Universidad Galileo, 2026).
+(Universidad Galileo, 2026), desarrollado por el equipo académico FraudGuard Ops de cuatro integrantes.
+El historial Git conserva las atribuciones de autor de cada commit; la autoría colectiva no sustituye
+ni reescribe esas contribuciones.
 
 Cada día, a las 09:00, 12:00 y 16:00, la plataforma de monitoreo de una institución financiera deja un
 reporte de corte con los clientes que superaron umbrales de volumen transaccional: unos 23 casos por
@@ -205,11 +207,13 @@ La configuración, migración aislada, contrato y reproducción de Fraud Memory 
 [docs/fraud_memory.md](docs/fraud_memory.md). RAG permanece apagado por defecto y no altera reglas,
 scores, categorías ni decisiones HITL.
 
-## Licencia y redistribución
+## Publicación académica y derechos
 
-El repositorio de origen usado como base no incluye un archivo de licencia ni metadatos de licencia
-declarados. La publicación pública del código derivado requiere que el equipo confirme por escrito los
-derechos de redistribución con quienes poseen el código original. El repositorio destino permanece
-privado; esta nota no concede una licencia. Las dependencias de Python y npm conservan sus licencias
-upstream y deben revisarse junto con sus lockfiles antes de distribuir una imagen o paquete.
+El equipo autorizó publicar este repositorio como entrega académica. Ese permiso de publicación no
+concede una licencia abierta: no se añade MIT ni otra licencia al código del proyecto. Se preserva la
+autoría e historial Git original. El alcance y la autorización del equipo se registran en
+[`docs/PUBLICATION_PERMISSION.md`](docs/PUBLICATION_PERMISSION.md). Las dependencias de Python y npm
+mantienen sus licencias upstream; revisa ambos lockfiles y sus avisos antes de redistribuir binarios o
+paquetes. El resumen de metadatos y las obligaciones pendientes se describen en
+[`docs/THIRD_PARTY_LICENSE_REVIEW.md`](docs/THIRD_PARTY_LICENSE_REVIEW.md).
 
