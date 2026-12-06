@@ -1,0 +1,98 @@
+F06 — VALIDACIÓN FINAL DE LA VERSIÓN BASE DE FRAUDGUARD OPS
+Fecha: 2026-12-05
+Rama revisada: dev
+
+ESTADO EJECUTIVO
+
+La versión base está operativa para continuar el desarrollo determinista y de infraestructura. La integración real con OpenRouter no quedó validada: OPENROUTER_API_KEY está vacía y FRAUDGUARD_LLM permanece en off. Se solicitó configurar la clave directamente en .env, sin compartirla en el chat; no se realizó ninguna llamada real. Por ello, la versión aún no debe considerarse validada para uso del LLM.
+
+1. CONSOLIDACIÓN DE F01 A F05
+
+- F01: se revisó estructura, documentación, arquitectura, tecnologías, datos, agentes y compatibilidad ARM64. Diagnóstico local en informes/diagnostico_fraudguard_ops.txt.
+- F02: se creó AGENTS.md desde CLAUDE.md, se verificaron exclusiones Git, Docker, puertos y Compose.
+- F03: se creó .env local con secretos aleatorios, demo sintética y LLM apagado; puertos host API 8001 y MLflow 5002.
+- F04: imágenes ARM64 construidas y servicios levantados; FastAPI, PostgreSQL, Airflow y MLflow operativos. Se detectó una ejecución de DAG automática al inicio; ambos DAGs quedaron pausados.
+- F05: 36 pruebas unitarias/de integración aprobadas. CSV demo procesado; cuatro agentes ok, persistencia PostgreSQL, decisión humana, trazas y métricas MLflow verificados; DAG manual exitoso y luego pausado.
+- Estado actual confirmado en dev: contenedores api, db, mlflow, airflow-db, airflow-apiserver, airflow-scheduler y airflow-dag-processor activos; ambos DAGs pausados.
+
+2. OPENROUTER Y MODELOS CONFIGURADOS
+
+- OPENROUTER_API_KEY: no configurada (se comprobó solo su presencia, sin mostrar su valor).
+- FRAUDGUARD_LLM: off.
+- Modelo principal configurado: openai/gpt-6-luna.
+- Modelo de respaldo configurado: anthropic/claude-haiku-5.5.
+- No se cambiaron los modelos ni se habilitó FRAUDGUARD_LLM sin credencial válida.
+- Acción manual pendiente solicitada: escribir OPENROUTER_API_KEY en .env local y avisar cuando esté lista. No pegar la clave en el chat.
+
+3. PRUEBAS LOCALES DE RESPALDO Y FALLAS
+
+Se ejecutaron pruebas existentes con proveedores simulados, sin acceso a OpenRouter:
+- test_llm_reintenta_y_luego_usa_respaldo: aprobado.
+- test_limite_de_ritmo_pasa_directo_al_respaldo: aprobado.
+- test_todo_falla_devuelve_none_sin_respaldo: aprobado.
+- Resultado del comando: 3 passed, 15 deselected.
+
+Esto verifica localmente reintento, salto al respaldo ante límite de ritmo y degradación segura cuando todos los intentos fallan. No prueba disponibilidad, autenticación, compatibilidad de salida ni costos de los proveedores reales.
+
+4. PRUEBAS LLM REALES Y USO
+
+- Llamadas reales a OpenRouter: 0 (dentro del máximo de 3).
+- Agente Clasificador con respuesta real: NO EVALUADO; requiere clave configurada.
+- Agente Sintetizador con respuesta real: NO EVALUADO; requiere clave configurada.
+- Modelo realmente utilizado: ninguno.
+- Latencia, tokens de entrada/salida y costo real: no disponibles, porque no se hicieron llamadas reales.
+- Registro de llamadas LLM PostgreSQL/MLflow en un flujo real: NO EVALUADO. F05 verificó trazas y métricas generales con LLM deshabilitado, y que el modo determinista no generó filas llamadas_llm.
+- Fallback ante indisponibilidad real del proveedor: NO EVALUADO. La lógica de fallback sí pasó pruebas simuladas locales.
+
+5. PRIVACIDAD DE LOS PROMPTS
+
+La inspección estática de los prompts y esquemas confirma que isFraud no forma parte de las entradas que reciben Clasificador ni Sintetizador. Las etiquetas reales se guardan en el área de evaluación/ground truth y no están presentes en los esquemas de esos prompts.
+
+No se envían los identificadores crudos de tarjeta, dispositivo, transacción, correo electrónico, teléfono, dirección, PAN o cuenta a las llamadas del LLM. Sin embargo, el payload sí incluye cliente_id, que el agente de ingesta transforma o valida como un identificador hexadecimal seudónimo derivado por SHA-256 con salt. El prompt del Sintetizador también puede incluir ese cliente_id seudónimo. La evidencia de la regla R06 puede contener dominios de email de riesgo. Por tanto, se confirma que no se envían identificadores directos en el código revisado, pero no que el payload carezca de todo identificador o atributo potencialmente sensible. Las pruebas con datos sintéticos no validan privacidad de entradas reales.
+
+6. PROCEDIMIENTO LOCAL
+
+Requisitos y configuración:
+1. Usar la rama dev, Docker Desktop/Compose y el .env local ignorado por Git.
+2. Verificar que OPENROUTER_API_KEY permanezca vacía y FRAUDGUARD_LLM=off para el modo determinista. Para habilitar OpenRouter más adelante, añadir la clave solo en .env y cambiar FRAUDGUARD_LLM a auto u on; recrear únicamente la API para cargar el entorno: docker compose up -d --force-recreate api.
+3. No compartir .env ni registrar secretos en terminales o informes.
+
+Iniciar o consultar:
+- Iniciar por primera vez/reconstruir: docker compose up -d --build.
+- Iniciar servicios ya creados y detenidos: docker compose start.
+- Estado: docker compose ps.
+- API y OpenAPI: http://localhost:8001/docs.
+- Salud API: http://localhost:8001/health.
+- MLflow: http://localhost:5002.
+- Airflow: http://localhost:8080.
+- PostgreSQL de FraudGuard: localhost:5433.
+- Procesar un CSV sintético por API: curl -F 'archivo=@demo/data/reports/alerta_20261123_0900.csv' http://localhost:8001/cortes. Este endpoint escribe una ejecución y casos en la base.
+- Consultar cortes y métricas: GET /alertas y GET /metricas en http://localhost:8001.
+- Enviar una revisión humana: POST /alertas/{run_id}/revision con decisiones para clientes del run.
+- Los DAGs están pausados. Para un corte controlado: despausar fraudguard_cortes, disparar con conf {"n_cortes":1}, esperar el estado final y volver a pausarlo. El scheduler puede procesar automáticamente mientras el DAG esté despausado.
+- Registrar KPIs en MLflow: POST http://localhost:8001/metricas/registrar.
+
+Detener sin borrar datos ni volúmenes:
+- Parar servicios conservando contenedores y volúmenes: docker compose stop.
+- Volver a iniciarlos: docker compose start.
+- No usar down -v si se desea conservar los datos locales.
+
+7. ARCHIVOS CAMBIADOS O CREADOS ENTRE F01 Y F06
+
+Archivos visibles para Git en el estado actual:
+- Modificado: .gitignore (F02; exclusiones de entorno/credenciales e informes locales).
+- Modificado: docker-compose.yaml (F03; puertos host variables para API y MLflow).
+- Nuevo: AGENTS.md (F02; reglas derivadas de CLAUDE.md).
+- Nuevos diagnósticos: diagnostico_f02.txt, diagnostico_f03.txt, diagnostico_f04.txt, diagnostico_f05.txt y este diagnostico_f06.txt.
+
+Archivos locales excluidos de Git:
+- .env (F03; secretos locales y configuración de demo/OpenRouter).
+- informes/diagnostico_fraudguard_ops.txt (F01; informe local; carpeta ignorada).
+
+CLAUDE.md y la lógica bajo src/fraudguard no cambiaron durante estas fases. No se realizaron commits ni push.
+
+8. BLOQUEOS Y CONCLUSIÓN
+
+Bloqueo pendiente para validar OpenRouter: falta que la persona usuaria introduzca OPENROUTER_API_KEY en .env. Hasta entonces no se habilita el LLM ni se consumen llamadas reales. También queda pendiente evaluar la privacidad de cliente_id seudónimo y dominios R06 según la política del equipo antes de usar datos reales.
+
+Conclusión: SÍ, la versión base está lista para iniciar nuevas funcionalidades que no dependan de OpenRouter: los servicios están operativos, las 36 pruebas F05 pasaron, los cuatro agentes funcionaron determinísticamente y se verificaron persistencia, métricas, trazas y el DAG. La integración real con OpenRouter queda explícitamente fuera de esa conclusión hasta configurar la clave y completar una prueba controlada de Clasificador, Sintetizador, uso de tokens/costo y fallback del proveedor.

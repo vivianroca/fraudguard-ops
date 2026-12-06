@@ -1,0 +1,108 @@
+F09-B — Diagnóstico de integración OpenRouter
+Fecha de corte: 2026-12-05
+Rama: dev
+
+## Resumen ejecutivo
+
+Se validó la configuración de OpenRouter y se realizó una prueba real controlada con un único corte CSV sintético. El modelo principal Solar Mini 4.5 agotó el timeout; el respaldo DeepSeek V4.1 Flash respondió al Clasificador con JSON estructurado y referencias de evidencia aceptadas. La solicitud al proveedor produjo repetidos HTTP 502 y más actividad HTTP de la prevista. Para detenerla se recreó únicamente la API y se dejó el LLM apagado. El Sintetizador no llegó a validarse en vivo y la corrida quedó incompleta. Por ello la integración queda **PARCIAL / BLOQUEADA para habilitación habitual** hasta controlar los reintentos a nivel de transporte.
+
+## Prevalidación y despliegue
+
+- Rama confirmada: `dev`. Sin commits ni push.
+- La clave OpenRouter está configurada; su valor no se leyó en salida ni se incluyó en los archivos. `.env` está ignorado por Git.
+- Modelos de `.env`: principal `upstage/solar-mini-4-5`; respaldo `deepseek/deepseek-v4.1-flash-1017`.
+- Antes del smoke: `docker compose config -q` correcto; API, PostgreSQL, MLflow y Airflow saludables.
+- Migración aditiva de PostgreSQL aplicada: siete columnas nullable para telemetría; datos existentes preservados.
+- Solo se recreó el servicio `api`; no se modificaron servicios de otros proyectos ni volúmenes.
+- DAGs `fraudguard_cortes` y `fraudguard_monitoreo_diario` permanecieron pausados durante y después de la prueba.
+- Tras la prueba: API saludable, PostgreSQL y MLflow saludables, Airflow saludable; `FRAUDGUARD_LLM=off`. Puertos locales conservados: FastAPI http://127.0.0.1:8001, Airflow http://127.0.0.1:8080, MLflow http://127.0.0.1:5002, PostgreSQL 127.0.0.1:5433.
+
+## Catálogo oficial de modelos
+
+Identificadores confirmados en el catálogo OpenRouter. Precios por millón USD (rangos entre endpoints observados; pueden variar). La elegibilidad ZDR depende del proveedor y la ruta elegida. OpenRouter indica que Tinsel Alpha puede retener prompts y respuestas (aunque no para entrenamiento); Solar Mini 4.5 está marcado Preview en su página actual. OpenRouter `require_parameters=true` exige una ruta que admita los parámetros enviados; se configuraron también `data_collection=deny`, `zdr=true` y `allow_fallbacks=false`.
+
+| Candidato / ID | Disponibilidad y proveedores | JSON Schema / herramientas | Contexto tokens | Entrada / salida USD por millón | Rutas ZDR | Proveedores y ciclo de vida |
+|---|---|---|---:|---:|---:|---|
+| Qwen4 35B A3B (`qwen/qwen4-35b-a3b`) | Sí; 7 proveedores | Sí; tool calling sí | 500,000–1,048,576 | $0.03–$0.12 / $0.18–$0.72 | 8 rutas ZDR | new catalog release; page does not label Preview/Alpha; AkashML, Alibaba, Featherless, Makora +3 |
+| GLM 5.3 Flash (`z-ai/glm-5.3-flash`) | Sí; 30 proveedores | Sí; tool calling sí | 32,768–1,048,576 | $0.0356–$0.225 / $0.0815–$0.75 | 32 rutas ZDR | catalog release; no Preview/Alpha label observed; Baidu, BaseTen, Cohere, CoreWeave +26 |
+| Tinsel Alpha (`stealth/tinsel-alpha`) | Sí; 1 proveedores | Sí; tool calling sí | 1,048,576–1,048,576 | $0–$0 / $0–$0 | 0 rutas ZDR | Alpha; experimental feedback model; Stealth |
+| Solar Mini 4.5 (`upstage/solar-mini-4-5`) | Sí; 1 proveedores | Sí; tool calling sí | 524,288–524,288 | $0.01–$0.01 / $0.04–$0.04 | 1 rutas ZDR | catalog release; current page shows promotional discount; Upstage |
+| DeepSeek V4.1 Flash 1017 (`deepseek/deepseek-v4.1-flash-1017`) | Sí; 41 proveedores | Sí; tool calling sí | 262,144–1,048,576 | $0.02–$0.6 / $0.2–$2.4 | 49 rutas ZDR | dated snapshot; model page describes it as served under deepseek-flash; Alibaba, Ambient, Baidu, BaseTen +37 |
+
+Razonamiento está listado como parámetro para los cinco modelos. En la instantánea del API de endpoints las métricas de latencia/throughput de 30 minutos no eran consistentes/disponibles para todos; páginas de modelos muestran mediciones específicas por proveedor, que no deben interpretarse como SLA ni comparación homogénea. El catálogo y los detalles completos, incluidos parámetros soportados, precios/endpoints, privacidad y enlaces oficiales, están en `openrouter_model_candidates.json`.
+
+Notas: Qwen4 35B A3B es un lanzamiento de 2026-12-04 y aún sin historial de uptime suficiente. Solar Mini 4.5 aparece como Preview en la página y su proveedor Upstage tiene una única ruta. Tinsel Alpha es Alpha/experimental y no presenta ruta ZDR; no es apto para datos sensibles. DeepSeek está versionado como snapshot 1017. GLM ofrece más diversidad de proveedores; el enrutamiento deberá seguir restringido a rutas compatibles con ZDR.
+
+## Compatibilidad con FraudGuard
+
+La configuración de `ChatOpenRouter` pasa `require_parameters=true`, `data_collection=deny`, `zdr=true`, `allow_fallbacks=false` y un tope `max_price`; salida estructurada se solicita con esquema Pydantic JSON Schema para Solar y DeepSeek. El respaldo produjo salida Pydantic y pasó la validación de referencias del caso. El principal no respondió durante el timeout: su compatibilidad efectiva no quedó probada en esta ejecución. No se probó el Sintetizador en vivo. La validación real es parcial, no generalizable a todos los endpoints/proveedores.
+
+## Estimación de costo
+
+Antes de la prueba se configuraron por tiempo limitado: máximo 3 llamadas de aplicación por corrida, 0 reintentos de aplicación, máximo 10.000 bytes de prompt (cota conservadora para tokens) y 256 tokens de salida. Con precios máximos `0.15/0.60 USD por millón`, la cota prevista era `3 × (10.000×0.15 + 256×0.60)/1.000.000 = USD 0.0049608`, por debajo de USD 0.10.
+
+El fallback exitoso reportó 1.042 tokens de entrada, 250 de salida, 176 de razonamiento, latencia 1.981 ms y costo real reportado USD 0.000191478. Su costo al tope configurado sería USD 0.0003063. El proveedor no se expuso en los metadatos recibidos; el modelo reportado fue DeepSeek. Los requests HTTP fallidos no informaron costo local. La ventana de logs capturó 14 respuestas 502 y 1 respuesta 200; bajo el mismo máximo de tokens/precio, una cota para esos 15 requests es USD 0.024804. No hay confirmación de facturación del proveedor para los errores 502.
+
+## Smoke test y matriz de validación
+
+Caso sintético: un cliente ficticio sin historial, `F09B-SYNTH-001`, monto de demostración; el dato se procesó vía API autenticada. No se enviaron identificadores persistentes de la demo ni etiquetas reales de fraude. El objetivo esperado era entrar por zona gris y mantener revisión humana.
+
+| Componente/criterio | Esperado | Obtenido | Estado / evidencia |
+|---|---|---|---|
+| Autenticación API | carga autenticada permitida | el caso entró a la API y creó `run_id=dc8909e2d08b` | Verificado para acceso autorizado; no se imprimió token |
+| Clasificador principal Solar | Pydantic válido + evidencia válida | timeout (~50.35 s) | Fallido; 1 fila PostgreSQL con motivo de timeout |
+| Clasificador fallback DeepSeek | Pydantic válido, evidencia del caso exacta | ambas validaciones `true`; 1.042 entrada / 250 salida; 1.981 ms | Verificado estructural y evidencia; no prueba exactitud de categoría |
+| HITL / resultado de negocio | caso gris escalado | respuesta HTTP final no se recibió | No evaluado end-to-end; corrida interrumpida |
+| Sintetizador | JSON válido, evidencia existente, plantilla segura | sin registro de inferencia completada | No evaluado |
+| Correspondencia de casos | dictamen exacto para el conjunto | validador del Clasificador pasó; respuesta del endpoint no llegó | Parcial |
+| PostgreSQL | telemetría LLM sin prompt | 2 filas, una falla + fallback válido; corrida `en_proceso` | Verificado parcialmente |
+| MLflow | span de metadatos sin prompts | 1 traza de esta corrida, 4 spans, estado `IN_PROGRESS` | Parcial; la traza quedó incompleta |
+| Privacidad de trazas | sin ID sintético, transacción, prompt o clave | búsquedas booleanas en traza dieron falso | Verificado para la traza observada |
+| Límites de inferencia | ≤3 requests incluyendo retries | 2 intentos registrados por la app, pero 14 respuestas HTTP 502 + 1 200 observadas | Fallido: retries/transporte no reflejados por el presupuesto |
+| Fallback proveedor | fallo principal → respaldo | Solar timeout; DeepSeek produjo respuesta válida | Verificado en esta corrida; sin simular indisponibilidad adicional |
+
+## Bloqueos y riesgos
+
+1. **Bloqueo crítico:** `max_retries=0` y presupuesto de aplicación no impidieron la repetición a nivel HTTP observada en logs. La corrida se abortó recreando solo la API. Antes de nuevas inferencias se debe localizar y deshabilitar/contabilizar retries del transporte SDK/HTTP, y cubrirlo con transporte simulado. No se ejecutará el benchmark ni una nueva llamada hasta corregirlo.
+2. La fila `ejecuciones` del corte sintético quedó `en_proceso`, y su traza MLflow está `IN_PROGRESS`, porque el proceso fue detenido de forma controlada para impedir más requests. No se tocaron corridas históricas.
+3. Falta prueba real del Sintetizador y una respuesta HTTP completa. No puede afirmarse corrección de clasificación ni resultado HITL a partir de la respuesta del modelo aislada.
+4. El costo real disponible solo refleja la respuesta DeepSeek aceptada; coste total de los 502 no confirmado. El límite solicitado de USD 0.10 no se rebasó según el límite de precio/token calculable para las 15 requests observadas, pero el límite de **tres intentos** sí quedó comprometido.
+5. `proveedor` no estuvo disponible en la metadata persistida de la respuesta. Mejorar atribución si el SDK/OpenRouter la expone, sin registrar prompts.
+
+## Mitigaciones activas y configuración final
+
+- LLM en `.env`: **apagado**; API recreada con configuración desactivada.
+- Ambos DAGs permanecen pausados.
+- No se cambió el modelo principal ni respaldo.
+- Los guardrails no se debilitaron: validador Pydantic y evidencia pasaron en fallback, y los filtros de proveedor siguieron activos.
+- No se conserva prompt/respuesta completa en PostgreSQL o MLflow; solo telemetría permitida.
+- `.env` permanece excluido por `.gitignore`.
+- `informes/` está ignorado por Git.
+
+## Recomendaciones para benchmark posterior
+
+1. Resolver y probar el límite de requests de transporte con mocks (incluye 429/502/timeouts) antes de reabrir cualquier inferencia.
+2. Ejecutar primero un smoke reproducible con presupuesto de 1 request total por caso; no habilitar retries automáticos. Confirmar gasto en OpenRouter separadamente.
+3. Para el comparativo, probar Solar y DeepSeek con los mismos casos grises, versiones y esquemas; incluir GLM y Qwen solo en rutas `require_parameters` + ZDR compatibles. Reportar disponibilidad, latencia end-to-end, throughput, validez Pydantic/evidencia y precisión del caso por separado.
+4. Excluir Tinsel Alpha de entradas operativas sensibles por estado Alpha y ausencia de rutas ZDR observadas.
+5. Separar costos por modelo/proveedor/endpoint y reportar el endpoint real usado. No comparar solo promedios del catálogo.
+
+## URLs oficiales consultadas
+
+- Catálogo: https://openrouter.ai/Models
+- Qwen4 35B A3B: https://openrouter.ai/qwen/qwen4-35b-a3b
+- GLM 5.3 Flash: https://openrouter.ai/z-ai/glm-5.3-flash
+- Tinsel Alpha: https://openrouter.ai/stealth/tinsel-alpha
+- Solar Mini 4.5: https://openrouter.ai/upstage/solar-mini-4-5/
+- DeepSeek V4.1 Flash 1017: https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017
+- Selección de proveedor y `require_parameters`: https://openrouter.ai/docs/guides/routing/provider-selection
+- Structured Outputs: https://openrouter.ai/docs/guides/features/structured-outputs
+- Privacidad y ZDR: https://openrouter.ai/docs/guides/privacy/data-collection y https://openrouter.ai/docs/guides/features/zdr
+
+## Archivos de F09-B
+
+- `informes/diagnostico_f09b.txt`
+- `informes/openrouter_model_candidates.json`
+- `informes/openrouter_smoke_test.json`
+
+Conclusión: **la versión todavía no está preparada para habilitar OpenRouter para uso normal ni iniciar benchmark.** La ruta DeepSeek demostró compatibilidad estructural/evidencia en una llamada; los retries de transporte excedieron el límite de tres, y la API tuvo que ser reiniciada. Mantener `FRAUDGUARD_LLM=off` hasta resolver el conteo de requests y repetir validaciones bajo límite estricto.

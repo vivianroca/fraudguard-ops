@@ -1,0 +1,147 @@
+F09-A — Secure Deployment & Integration Validation
+FraudGuard Ops | rama dev | 2026-12-05
+
+RESUMEN
+
+La versión endurecida se desplegó en Docker y pasó una validación operativa de extremo a extremo
+con datos sintéticos. Los volúmenes se conservaron. OpenRouter y el LLM permanecieron deshabilitados;
+no se realizaron llamadas externas. Los DAGs terminaron pausados.
+
+PREVALIDACIÓN Y DESPLIEGUE
+
+- Rama verificada: dev. El árbol ya contenía cambios de F08-B/F08-C; no se descartó ninguno.
+- Docker Engine: 29.9.2, linux/arm64. Docker Compose: 5.6.0. Python anfitrión: 3.14.4.
+- Las imágenes activas de API, PostgreSQL, Airflow y MLflow son linux/arm64.
+- `.env` existe y está ignorado por Git. Se verificó sin mostrar valores que los tokens de analista,
+  administrador y Airflow están configurados. `FRAUDGUARD_LLM=off`; `OPENROUTER_API_KEY` no está
+  configurada.
+- Los DAGs `fraudguard_cortes` y `fraudguard_monitoreo_diario` estaban pausados antes del despliegue.
+- `docker compose config --quiet`: válido.
+- La inspección del esquema mostró las tablas/columnas requeridas, incluida
+  `llamadas_llm.stop_reason`. F08-C no introduce cambios de esquema; no se requiere migración.
+- `docker compose up -d --build` reconstruyó la imagen local de API y recreó los contenedores del
+  proyecto `fraudguard-ops`. No se usó `down`, no se borraron volúmenes y no se afectaron otros
+  proyectos. Los servicios auxiliares `bootstrap` y `airflow-init` finalizaron con código 0.
+- En la verificación del endpoint MLflow desde el host se detectó 403 por una allowlist que no
+  contemplaba el puerto publicado 5002. Se añadió `localhost:5002` y `127.0.0.1:5002` a
+  `--allowed-hosts` en `docker-compose.yaml` y se recreó únicamente MLflow, preservando su volumen.
+  Después, `/health` respondió `OK` y la API de tracking permitió consultar el experimento
+  `fraudguard-monitoreo` (experiment_id 2).
+
+MATRIZ DE VALIDACIÓN OPERATIVA
+
+| Control | Resultado esperado | Resultado obtenido | Estado / evidencia |
+|---|---|---|---|
+| Rama y configuración | `dev`, Compose válido | `dev`; `docker compose config --quiet` sin error | APROBADO |
+| OpenRouter | Deshabilitado, sin llamadas | LLM `false`, API key ausente, 0 llamadas LLM para el corte F09-A | APROBADO |
+| PostgreSQL | Activo, datos conservados | Contenedor healthy; 1 ejecución, 19 casos, 19 decisiones, 1 revisión para el nuevo run | APROBADO |
+| FastAPI | Healthy y conectado a DB/MLflow | Docker healthy; `/health`: DB y MLflow true, demo sintética, LLM false | APROBADO; estado degradado esperado por LLM apagado |
+| MLflow | Healthy y accesible localmente | Healthy, `/health` OK, tracking API accesible y experimento de monitoreo presente | APROBADO tras ajuste de allowlist |
+| Airflow | API, scheduler y procesador activos | API healthy; scheduler y dag processor running; init terminó 0 | APROBADO |
+| Puertos | Solo loopback | `127.0.0.1:8001`, `:8080`, `:5002`, `:5433`; PostgreSQL interno adicional sin puerto host | APROBADO |
+| Acceso anónimo a `/bandeja` | 401 | 401 | APROBADO |
+| Token inválido a `/bandeja` | 401 | 401 | APROBADO |
+| Rol Airflow en endpoint de analista | 403 | 403 | APROBADO |
+| Analista en lectura `/bandeja` | 200 | 200 | APROBADO |
+| Analista en endpoint admin `/modelo/recargar` | 403 | 403 | APROBADO |
+| Administrador en `/modelo/recargar` | 200 | 200 | APROBADO |
+| Airflow en `/metricas/registrar` | 200 y métricas en MLflow | 200; run de métricas creado. DAG manual completó la misma llamada | APROBADO |
+| Carga de un corte sintético nuevo | HTTP 200 y agentes ejecutados | 200; corte `F09A`, 19 casos, LLM deshabilitado | APROBADO |
+| Agente Ingesta | Paso registrado sin error | `Agente 1 - Ingesta y Segmentación: ok` | APROBADO |
+| Agente Auditor | Paso registrado sin error | `Agente 2 - Auditor de Reglas e Historial: ok` | APROBADO |
+| Agente Clasificador | Paso registrado sin error | `Agente 3 - Clasificador y Filtro de FP: ok` | APROBADO; política determinista |
+| Agente Sintetizador | Paso registrado sin error | `Agente 4 - Sintetizador Ejecutivo: ok` | APROBADO |
+| Persistencia del corte | Run y casos consultables en PostgreSQL | 1 run, 19 casos | APROBADO |
+| Decisión humana autenticada | Aceptada y atribuida al principal autenticado | HTTP 200; revisión asociada a `analista-local`, 19 decisiones | APROBADO |
+| Reemplazo no autorizado/repetido | Rechazo inmutable | Segundo POST de revisión: HTTP 409 | APROBADO |
+| Métricas vía API | Analista autorizado | `GET /metricas`: HTTP 200 | APROBADO |
+| Ejecución Airflow controlada | Run manual exitoso y DAGs pausados al final | `fraudguard_monitoreo_diario`: manual success; ambos DAGs `is_paused=True` al final | APROBADO |
+| Logs y auditoría | Sin credenciales ni encabezados bearer | Escaneo de 7 contenedores sin coincidencias de secretos ni bearer; tablas de auditoría sin tokens | APROBADO para los indicadores inspeccionados |
+| Regresión F08-C | Mantener resultados de referencia | 71 passed, 1 skipped, 0 failed; `security_f08c.json` restaurado byte a byte | APROBADO |
+
+DETALLE DEL FLUJO E2E
+
+- Run técnico: `37f00517a4b5` (solo datos de demostración).
+- Los cuatro pasos de agente quedaron `ok` en `pasos_agente`.
+- La respuesta de procesamiento fue `Requiere Seguimiento Menor`; el clasificador operó sin LLM.
+- Se consultó el detalle persistido con credencial de analista, se registró la revisión y se comprobó
+  la inmutabilidad al repetirla (409).
+- La integración Airflow → API → MLflow se ejecutó manualmente en
+  `manual__2026-12-05T19:13:03.847674+00:00`; estado `success`, tarea `registrar_kpis` en `success`.
+- Ambos DAGs quedaron pausados. También aparece un run programado anterior
+  (`scheduled__2026-12-04T23:30:00+00:00`, success), existente antes de la prueba controlada; no se
+  creó una ejecución programada nueva durante F09-A.
+- La primera carga sintética se rechazó correctamente con 422 porque se indicó 09:00 para un fixture
+  de 16:00. Se reenvió declarando el corte correcto (16:00), con resultado 200. No fue un defecto de
+  la API.
+
+NOTA DE VALIDACIÓN DEL ARNÉS
+
+El script ad hoc que ejecutó los controles HTTP completó las solicitudes y mostró todos los códigos
+esperados, pero su aserción agregada terminó con error por comparar una tupla de 10 resultados con
+11 valores esperados. Los códigos individuales (incluidos 401, 403, 200 y 409) se conservaron como
+evidencia y la persistencia se corroboró directamente en PostgreSQL. La regresión automatizada
+posterior pasó completa según el resultado consignado arriba.
+
+URLS LOCALES
+
+- FastAPI / OpenAPI: http://localhost:8001/docs
+- Salud de FastAPI: http://localhost:8001/health
+- Airflow: http://localhost:8080
+- MLflow: http://localhost:5002
+- PostgreSQL: localhost:5433 (acceso desde cliente local; interno en Docker por `db:5432`)
+
+PROCEDIMIENTO OPERATIVO
+
+1. Comprobar que `.env` existe, contiene tokens locales y mantiene `FRAUDGUARD_LLM=off`; no incluir
+   ni imprimir esos valores en reportes.
+2. Validar e iniciar: `docker compose config --quiet` y `docker compose up -d --build`.
+3. Comprobar servicios: `docker compose ps`; API en `/health`, Airflow en `:8080`, MLflow en `:5002`.
+4. Cargar cortes sintéticos con token de analista en `POST /cortes`; consultar resultados en
+   `/alertas/{run_id}` y `/metricas`.
+5. Registrar revisiones con `POST /alertas/{run_id}/revision`; una revisión existente es inmutable
+   (409). El DAG de cortes consume la bandeja a través de la API con el token de servicio.
+6. Para pruebas Airflow, disparar manualmente el DAG requerido, revisar su estado y pausarlo al
+   terminar. En F09-A ambos DAGs están pausados.
+7. Detener únicamente FraudGuard con `docker compose stop`. Para volver a iniciar, usar
+   `docker compose up -d`; no usar `down -v` para preservar los datos.
+
+REGRESIÓN Y BENCHMARKS
+
+- Comando: pytest dentro de `fraudguard-ops/api:1.0.0`, con `--network none`, `FRAUDGUARD_LLM=off`,
+  fixtures sintéticos y mocks.
+- Resultado final: 71 passed, 1 skipped en 9.44 s; de las 36 pruebas funcionales originales, 36
+  pasaron. El único skip sigue siendo S03, que exige evaluar un modelo real.
+- `security_baseline.json` (F08-A), `informes/security_f08b.json` y
+  `informes/security_f08c.json` no se sobrescribieron. El último se restauró desde copia temporal
+  después de la corrida de tests.
+- La regresión aislada no cubre Docker, cabeceras permitidas, autenticación real, PostgreSQL ni la
+  ejecución Airflow; esos elementos se verificaron por separado contra los servicios activos.
+
+CAMBIOS Y ESTADO DE GIT
+
+- Cambio adicional de F09-A: `docker-compose.yaml`, allowlist de hosts MLflow para localhost y
+  127.0.0.1 en puerto 5002. Se recreó solo el servicio MLflow para aplicarlo.
+- Los restantes archivos modificados/no versionados del árbol corresponden a fases F08-B/F08-C;
+  no se descartaron ni se mezclaron en commits.
+- `informes/diagnostico_f09a.txt` está en la carpeta ignorada `informes/`.
+- `git diff --check` limpio. Rama `dev`. Sin commits ni push. Los contenedores del otro proyecto
+  siguieron activos y no se tocaron.
+
+BLOQUEOS Y RIESGOS RESIDUALES
+
+- La API informa `degradado` porque OpenRouter no está habilitado; base de datos, MLflow y modo
+  determinista sí están operativos. Es el comportamiento esperado en F09-A.
+- No existe `OPENROUTER_API_KEY`, por lo que habilitar llamadas requiere introducirla manualmente
+  en `.env` durante F09-B. No se realizó ninguna llamada externa.
+- S03 no se evaluó contra un modelo real; los mocks no prueban resistencia semántica a jailbreak.
+- El arnés HTTP ad hoc tuvo el error de cardinalidad descrito, aunque los códigos individuales y
+  verificaciones de base de datos sí corroboran el flujo.
+
+CONCLUSIÓN PARA F09-B
+
+Sí: la versión endurecida está preparada técnicamente para iniciar F09-B con una activación
+controlada de OpenRouter. En F09-A se verificaron los guardrails deterministas, roles, persistencia,
+fallback operativo (LLM apagado), métricas, Airflow y límites de red local. OpenRouter sigue
+deshabilitado y falta introducir manualmente la API key; S03 queda como riesgo semántico residual y
+debe evaluarse con el alcance y límites que se definan para F09-B.

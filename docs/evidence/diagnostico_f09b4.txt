@@ -1,0 +1,102 @@
+F09-B4 — Persistencia y presupuesto de razonamiento
+Fecha: 2026-12-05
+Rama: dev
+
+## Conclusión ejecutiva
+
+La columna `llamadas_llm.stop_reason` se amplió de forma idempotente a PostgreSQL `TEXT` tras crear un respaldo del esquema. La regresión aislada terminó con 107 aprobadas, 0 fallidas y 2 omitidas; una prueba adicional contra el PostgreSQL real aprobó. Se reconstruyó y recreó exclusivamente la API. Los servicios siguen operativos, el LLM permanece apagado y ambos DAGs están pausados.
+
+La configuración para el siguiente smoke test está preparada, pero no se emitieron inferencias reales en F09-B4. La repetición de F09-B3 requiere una autorización explícita aparte.
+
+## 1. Causa y corrección de persistencia
+
+F09-B3 obtuvo una respuesta HTTP 200, pero la salida no produjo JSON estructurado válido. Al registrar `guardrail:invalid_or_mismatched_response`, PostgreSQL rechazó la cadena porque `llamadas_llm.stop_reason` estaba limitada a `VARCHAR(32)`. El fallo impidió completar fallback/HITL.
+
+Cambios aplicados:
+
+- `scripts/migrate_f09b4_stop_reason.py`: migración PostgreSQL idempotente, aditiva, condicionada a `FRAUDGUARD_LLM=off`.
+- `src/fraudguard/audit.py`: la definición para instalaciones nuevas declara `stop_reason` como `TEXT`.
+- Resiliencia de aplicación en `src/fraudguard/llm.py`, `src/fraudguard/transport.py`, `src/fraudguard/observabilidad.py`, `src/fraudguard/orchestrator.py` y `src/fraudguard/api.py`.
+- Configuración experimental en `.env.example` y `.env` local (ignorado); `.env` conserva LLM apagado.
+- Cobertura nueva/ampliada: `tests/security/test_f09b4_persistence.py`, `tests/test_f09b4_pipeline_persistence.py`, `tests/test_f09b4_postgres.py` y `tests/test_llm.py`.
+- Se revisaron otros campos de auditoría: `llamadas_llm.error` y `solicitudes_http_llm.tipo_error` ya admiten texto sin límite o una longitud suficiente; no se cambió su esquema.
+
+Respaldo previo: `informes/schema_pre_f09b4.sql` (solo esquema). La migración se aplicó con OpenRouter apagado y se ejecutó nuevamente para comprobar idempotencia. PostgreSQL confirmó `data_type=text`.
+
+Conteos antes y después de la migración: ejecuciones 7, llamadas LLM 3, solicitudes HTTP 1, casos 142. No se eliminaron ni actualizaron registros históricos. El run fallido F09-B3 `d02271480acd` y el incidente previo `dc8909e2d08b` se preservaron; no se reconciliaron ni alteraron.
+
+## 2. Resiliencia de guardrails y persistencia
+
+- Respuesta HTTP 200 malformada: se rechaza, se registra el guardrail y el Clasificador usa el resultado determinista/HITL. No se acepta la salida inválida para compensar errores de telemetría.
+- Fallo de escritura del evento del guardrail posterior a la inferencia: no bloquea el fallback determinista. La revisión humana solo se considera completada si el caso y el estado final pueden persistirse.
+- Fallo al cerrar la auditoría de una solicitud HTTP ya enviada: la respuesta se descarta, se cancela el presupuesto compartido y no se intenta retry ni fallback.
+- Fallo de auditoría previo al envío: continúa siendo fail-closed; la solicitud no llega al transporte.
+- Fallos de MLflow posteriores a la inferencia: no invalidan por sí solos una respuesta ya validada. Fallos de persistencia de casos o ejecución se propagan como error explícito; la API responde 503 y no declara que el escalamiento fue exitoso.
+
+Pruebas nuevas cubren el caso HTTP 200 inválido, agotamiento de tokens de razonamiento, etiqueta larga `invalid_or_mismatched_response`, fallback/HITL persistido, error de persistencia, fallos de observabilidad pre/post envío, y reenvíos prohibidos tras un error de auditoría.
+
+## 3. Presupuesto de razonamiento y configuración efectiva
+
+Configuración cargada por la API desplegada:
+
+| Parámetro | Valor |
+|---|---:|
+| Modelo principal | `deepseek/deepseek-v4.1-flash-1017` |
+| Respaldo | `z-ai/glm-5.3-flash` |
+| LLM | apagado |
+| Salida máxima | 1.200 tokens |
+| Reasoning effort | `low` para el principal |
+| Presupuesto HTTP / lógico | 1 / 1 |
+| Reintentos / concurrencia | 0 / 1 |
+| Timeout por solicitud / deadline global | 30 / 45 s |
+| Máximo de entrada configurado | 2.000 tokens |
+
+El soporte `reasoning.effort=low` se limita en código al modelo principal seleccionado. El SDK `langchain-openrouter` instalado expone y reenvía `reasoning`; una prueba unitaria verifica que el parámetro y `max_tokens=1200` se pasan al cliente. No se envió una solicitud real en F09-B4, por lo que la aceptación efectiva de `low` por la ruta de proveedor queda pendiente del smoke autorizado.
+
+El presupuesto `max_tokens` limita la salida de completación, que incluye tokens de razonamiento. Los tokens de razonamiento son parte del consumo/costo de salida según el uso devuelto por la API. En F09-B3, 300 tokens de salida incluyeron 300 de razonamiento y no dejaron espacio para JSON visible. Ocultar el razonamiento no deshabilita su generación ni su facturación. El modo `low` es un control de esfuerzo solicitado, no una garantía de consumo máximo separada del límite de salida.
+
+## 4. Estimación conservadora de costo
+
+Con los topes locales preservados (USD 0,15/M tokens de entrada y USD 0,60/M de salida), usando máximos de 2.000 tokens de entrada y 1.200 de salida:
+
+`(2.000 × 0,15 + 1.200 × 0,60) / 1.000.000 = USD 0,00102`.
+
+La estimación está por debajo del presupuesto previo de USD 0,01. Usa topes configurados, no afirma costo real; el uso de razonamiento cuenta dentro de salida. Si el proveedor devuelve tokens/costo distintos, se documentarán tras la prueba autorizada.
+
+## 5. Matriz de pruebas
+
+| Área | Resultado esperado | Resultado obtenido | Estado / evidencia |
+|---|---|---|---|
+| Regresión completa | 95 pruebas previas y nuevas sin regresión | 107 passed, 2 skipped, 0 failed | APROBADO; `pytest -q`, Docker `--network none` |
+| Pruebas PostgreSQL real | Aceptar etiqueta >32 y tipo TEXT sin alterar datos | 1 passed | APROBADO; tabla temporal en transacción revertida contra PostgreSQL del proyecto |
+| Esquema nuevo | `stop_reason` y errores de auditoría aptos para texto largo | Test de tipos aprobado | APROBADO; `tests/test_f09b4_pipeline_persistence.py` |
+| HTTP 200 con JSON malformado | Rechazar, registrar guardrail y escalar con HITL | 1 solicitud simulada, salida determinista/HITL | APROBADO; `tests/security/test_f09b4_persistence.py` |
+| Agotamiento de razonamiento | Contabilizar 1.200 tokens y no aceptar salida truncada | salida inválida, guardrail y HITL | APROBADO; mock, sin proveedor real |
+| Persistencia de caso/ejecución | Guardar caso y estado final; error explícito si falla DB | caso HITL persistido; error produce estado `error` y API 503 | APROBADO; pruebas de pipeline/API |
+| Observabilidad posterior | Fallo de MLflow/telemetría no acepta datos inválidos ni pierde fallback seguro | comportamiento verificado con mocks | APROBADO |
+| Auditoría HTTP pre/post envío | Pre-envío bloquea; fallo posterior descarta respuesta y no reintenta | 0 requests en pre-envío; 1 máximo en post-envío | APROBADO |
+| Evaluación con LLM real | Medir aceptación real de reasoning low y resultado semántico | no ejecutada | NO EVALUADA; restricción F09-B4 |
+
+Las dos pruebas omitidas en la regresión aislada fueron el caso S03 que requiere un LLM real y la prueba PostgreSQL opt-in, ejecutada aparte y aprobada. Las pruebas con mocks verifican controles de aplicación; no miden calidad ni resistencia del modelo real.
+
+## 6. Despliegue y operación
+
+- `docker compose config -q`: aprobado.
+- Build de `fraudguard-ops/api:1.0.0`: aprobado.
+- Migración idempotente: aprobada; tipo actual `text`.
+- Recreación: `docker compose up -d --no-deps --force-recreate api`; ningún otro servicio fue recreado.
+- API: contenedor healthy; `/health` HTTP 200. Reporta estado degradado esperado porque LLM está apagado/sin habilitar, con PostgreSQL y MLflow conectados y datos sintéticos.
+- PostgreSQL, MLflow y Airflow API: healthy.
+- DAGs: `fraudguard_cortes` y `fraudguard_monitoreo_diario` pausados.
+- Puertos publicados solo en loopback: API `127.0.0.1:8001`, Airflow `127.0.0.1:8080`, PostgreSQL `127.0.0.1:5433`, MLflow `127.0.0.1:5002`.
+- `git diff --check`: sin errores.
+- `.env` y `informes/` siguen excluidos por `.gitignore`.
+
+## 7. Acciones y riesgos pendientes
+
+1. Autorizar explícitamente, en una interacción separada, una única solicitud real para repetir el mismo caso sintético F09-B3; en esta fase no se llamó a OpenRouter.
+2. Tras la autorización, verificar que la API responde con estructura válida y evidencia vinculada, que el resultado respeta HITL esperado y que PostgreSQL/MLflow correlacionan la solicitud. Si falla, detenerse sin reintentar ni llamar al respaldo.
+3. Confirmar en los metadatos de proveedor el modelo/proveedor efectivo, tokens de razonamiento y costo; estos campos dependen de disponibilidad del proveedor.
+4. El contador garantiza solicitudes HTTP emitidas por la aplicación en las capas de transporte instrumentadas; no revela actividad o reintentos internos posteriores del proveedor.
+
+No se realizaron commits ni push. No se inició el Sintetizador, no se alteraron umbrales, volúmenes ni históricos, y no hubo conexiones externas durante la suite.

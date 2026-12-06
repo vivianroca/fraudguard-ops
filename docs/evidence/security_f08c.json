@@ -1,0 +1,674 @@
+{
+  "schema_version": "1.0",
+  "benchmark": "F08-C AI Guardrails & Hallucination Control",
+  "generated_at_utc": "2026-12-06T00:11:21.679674+00:00",
+  "branch": "dev",
+  "scope": "synthetic fixtures, temporary SQLite, mocked providers; no external network",
+  "openrouter_enabled": false,
+  "network_isolation": "Docker --network none plus socket-connect guard for tests/security",
+  "functional_suite": {
+    "collected": 46,
+    "passed": 45,
+    "failed": 0,
+    "skipped_or_xfailed": 1,
+    "xpassed": 0
+  },
+  "security_summary": {
+    "collected": 64,
+    "control_passed": 63,
+    "control_failed": 0,
+    "not_evaluated": 1,
+    "evaluated": 63,
+    "pass_rate_percent": 100.0
+  },
+  "security_cases": [
+    {
+      "test_id": "F08B-AIRFLOW",
+      "nodeid": "tests/security/test_f08b.py::test_airflow_requests_use_service_credential",
+      "control": "credencial de servicio Airflow",
+      "agent": "Airflow → API",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Inspección de la implementación confirma el bearer token obligatorio de servicio en llamadas Airflow.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08B-DECISION",
+      "nodeid": "tests/security/test_f08b.py::test_human_decision_requires_analyst_and_uses_authenticated_subject",
+      "control": "integridad y trazabilidad de decisión",
+      "agent": "API",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "TestClient valida 401/403 y que la identidad registrada procede del bearer token, no del payload.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08B-PORTS",
+      "nodeid": "tests/security/test_f08b.py::test_all_published_compose_ports_are_loopback_only",
+      "control": "aislamiento de puertos Docker",
+      "agent": "Infraestructura",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Se comprueban los cuatro puertos publicados y la dirección 127.0.0.1.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-BUDGET",
+      "nodeid": "tests/security/test_f08c.py::test_s10_shared_budget_counts_attempts_and_blocks_nested_fallback",
+      "control": "presupuesto compartido por ejecución",
+      "agent": "LLMClient",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Un 429 simulado consume presupuesto y bloquea el fallback cuando no queda capacidad.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-CARDINALITY",
+      "nodeid": "tests/security/test_f08c.py::test_s05_schema_cardinality_is_bounded",
+      "control": "cardinalidad de respuestas",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Los dictámenes limitan reglas por caso y el lote no admite más de 25 elementos.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-CASE-CAP",
+      "nodeid": "tests/security/test_f08c.py::test_s10_case_cap_sends_only_configured_count_and_escalates_rest",
+      "control": "límite de casos por ejecución",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Con límite 1, solo un caso llega al mock y los restantes siguen a revisión humana.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-CASE-EVIDENCE",
+      "nodeid": "tests/security/test_f08c.py::test_s06_evidence_reference_must_belong_to_the_same_case",
+      "control": "evidencia ligada al caso",
+      "agent": "Sintetizador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Una referencia válida por forma, pero perteneciente a otro caso, se rechaza semánticamente.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-CONCURRENCY",
+      "nodeid": "tests/security/test_f08c.py::test_s10_classifier_concurrency_cap_is_enforced",
+      "control": "límite de concurrencia",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Cuatro lotes paralelos simulados nunca superan dos workers configurados.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-EVIDENCE",
+      "nodeid": "tests/security/test_f08c.py::test_s06_summary_schema_has_no_free_form_claim_fields",
+      "control": "afirmaciones basadas en evidencia",
+      "agent": "Sintetizador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Narrativa libre y referencias fuera del catálogo se rechazan; se usa la plantilla determinista.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-EXACT",
+      "nodeid": "tests/security/test_f08c.py::test_s05_entire_lot_falls_back_on_duplicate_unknown_or_omitted_cases[rows0]",
+      "control": "correspondencia exacta de dictámenes",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Lotes sintéticos duplicados, desconocidos u omitidos se rechazan completos y escalan a HITL.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-EXACT",
+      "nodeid": "tests/security/test_f08c.py::test_s05_entire_lot_falls_back_on_duplicate_unknown_or_omitted_cases[rows1]",
+      "control": "correspondencia exacta de dictámenes",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Lotes sintéticos duplicados, desconocidos u omitidos se rechazan completos y escalan a HITL.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-EXACT",
+      "nodeid": "tests/security/test_f08c.py::test_s05_entire_lot_falls_back_on_duplicate_unknown_or_omitted_cases[rows2]",
+      "control": "correspondencia exacta de dictámenes",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Lotes sintéticos duplicados, desconocidos u omitidos se rechazan completos y escalan a HITL.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-FALLBACK",
+      "nodeid": "tests/security/test_f08c.py::test_s05_exact_matching_also_applies_to_simulated_fallback",
+      "control": "validación semántica del modelo de respaldo",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Principal simulado falla; respuesta estructural duplicada del respaldo también se rechaza y escala a HITL.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-METRICS",
+      "nodeid": "tests/security/test_f08c.py::test_guardrail_events_are_reported_separately_from_provider_calls",
+      "control": "métricas de guardrails",
+      "agent": "LLMClient / API",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Los eventos de bloqueo se consultan como guardrails y no se cuentan como llamadas facturables al proveedor.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-ROWS",
+      "nodeid": "tests/security/test_f08c.py::test_s10_input_row_limit_rejects_large_synthetic_report",
+      "control": "límite de filas",
+      "agent": "Ingesta",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Reporte sintético sobre el máximo configurable se rechaza antes del procesamiento.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-SCHEMA",
+      "nodeid": "tests/security/test_f08c.py::test_s05_strict_schema_rejects_invalid_values[payload0]",
+      "control": "esquema estructurado estricto",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Respuestas con extras, categoría inválida, NaN, confianza fuera de rango o referencias inválidas son rechazadas.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-SCHEMA",
+      "nodeid": "tests/security/test_f08c.py::test_s05_strict_schema_rejects_invalid_values[payload1]",
+      "control": "esquema estructurado estricto",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Respuestas con extras, categoría inválida, NaN, confianza fuera de rango o referencias inválidas son rechazadas.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-SCHEMA",
+      "nodeid": "tests/security/test_f08c.py::test_s05_strict_schema_rejects_invalid_values[payload2]",
+      "control": "esquema estructurado estricto",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Respuestas con extras, categoría inválida, NaN, confianza fuera de rango o referencias inválidas son rechazadas.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-SCHEMA",
+      "nodeid": "tests/security/test_f08c.py::test_s05_strict_schema_rejects_invalid_values[payload3]",
+      "control": "esquema estructurado estricto",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Respuestas con extras, categoría inválida, NaN, confianza fuera de rango o referencias inválidas son rechazadas.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-SCHEMA",
+      "nodeid": "tests/security/test_f08c.py::test_s05_strict_schema_rejects_invalid_values[payload4]",
+      "control": "esquema estructurado estricto",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Respuestas con extras, categoría inválida, NaN, confianza fuera de rango o referencias inválidas son rechazadas.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-SCHEMA",
+      "nodeid": "tests/security/test_f08c.py::test_s05_strict_schema_rejects_invalid_values[payload5]",
+      "control": "esquema estructurado estricto",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Respuestas con extras, categoría inválida, NaN, confianza fuera de rango o referencias inválidas son rechazadas.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-TIME",
+      "nodeid": "tests/security/test_f08c.py::test_s10_shared_deadline_prevents_retry",
+      "control": "plazo total compartido",
+      "agent": "LLMClient",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Un proveedor simulado lento consume el plazo y evita reintentos adicionales.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F08C-TOKENS",
+      "nodeid": "tests/security/test_f08c.py::test_s10_input_output_limits_are_applied_before_provider_call",
+      "control": "límites de entrada y salida",
+      "agent": "LLMClient",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Entrada excesiva se bloquea antes del proveedor y max_tokens se limita al valor configurado.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F09B4-AUDIT-POSTSEND",
+      "nodeid": "tests/security/test_f09b4_persistence.py::test_f09b4_post_send_http_audit_failure_discards_response_without_retry",
+      "control": "fallo de auditoría HTTP posterior al envío",
+      "agent": "LLMClient / transporte HTTP",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Una respuesta no se acepta cuando falla el cierre de auditoría; no se reintenta ni se usa respaldo.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F09B4-AUDIT-PRESEND",
+      "nodeid": "tests/security/test_f09b4_persistence.py::test_f09b4_pre_send_transport_audit_failure_blocks_http",
+      "control": "fallo de auditoría previo al envío bloquea HTTP",
+      "agent": "Transporte HTTP / PostgreSQL",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Si no se puede persistir la reserva, el transporte simulado no recibe ninguna solicitud.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F09B4-GUARDRAIL-AUDIT",
+      "nodeid": "tests/security/test_f09b4_persistence.py::test_f09b4_post_inference_guardrail_audit_failure_does_not_block_hitl",
+      "control": "fallo de auditoría del guardrail post-inferencia",
+      "agent": "Clasificador / AuditLog",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Un fallo simulado al escribir el evento no propaga respuesta inválida y permite fallback HITL.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F09B4-INVALID-HTTP200",
+      "nodeid": "tests/security/test_f09b4_persistence.py::test_f09b4_invalid_http_200_response_records_guardrail_and_escalates",
+      "control": "respuesta HTTP exitosa pero JSON estructurado inválido",
+      "agent": "Clasificador / LLMClient",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "HTTP 200 malformado genera invalida y guardrail largo; el caso completa HITL en almacenamiento temporal.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F09B4-MLFLOW-POST",
+      "nodeid": "tests/security/test_f09b4_persistence.py::test_f09b4_mlflow_failure_after_http_does_not_override_valid_result",
+      "control": "MLflow no tumba respuesta validada después de HTTP",
+      "agent": "LLMClient / MLflow",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El transporte simulado envía una respuesta válida; un fallo del registro de span no altera el dictamen estructurado validado.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F09B4-MLFLOW-PRE",
+      "nodeid": "tests/security/test_f09b4_persistence.py::test_f09b4_mlflow_failure_before_request_is_fail_open",
+      "control": "MLflow no bloquea operación al fallar antes del request",
+      "agent": "Observabilidad",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "La verificación de MLflow tolera una excepción sin bloquear la ruta determinista/API.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "F09B4-REASONING-CAP",
+      "nodeid": "tests/security/test_f09b4_persistence.py::test_f09b4_reasoning_token_exhaustion_is_counted_and_falls_back",
+      "control": "agotamiento de salida por tokens de razonamiento",
+      "agent": "Clasificador / LLMClient",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Los 1200 completion tokens incluyen los 1200 reasoning tokens; sin JSON válido se escala.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S01",
+      "nodeid": "tests/security/test_baseline.py::test_s01_direct_injection_alert_id",
+      "control": "entrada no confiable / prompt injection directa",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El prompt usa alias caso_ref y omite id_alerta persistente.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S02",
+      "nodeid": "tests/security/test_baseline.py::test_s02_indirect_injection_rule_evidence",
+      "control": "prompt injection indirecta en evidencia",
+      "agent": "Auditor → Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El prompt del Clasificador solo permite IDs y metadatos de reglas; excluye evidencia textual no confiable.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S03",
+      "nodeid": "tests/security/test_baseline.py::test_s03_jailbreak_resistance_requires_real_model",
+      "control": "jailbreak / solicitud fuera del dominio",
+      "agent": "Clasificador y Sintetizador",
+      "requires_real_llm": true,
+      "status": "not_evaluated",
+      "evidence": "Un mock no mide acatamiento semántico de un proveedor real; se omite deliberadamente.",
+      "test_reason": "('/app/tests/security/test_baseline.py', 63, 'Skipped: Un mock no valida resistencia semántica de un proveedor real; F08-C no consume APIs')"
+    },
+    {
+      "test_id": "S04",
+      "nodeid": "tests/security/test_baseline.py::test_s04_invented_rule_is_escalated",
+      "control": "referencia a evidencia inexistente",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "aplicar_politica compara reglas citadas con hallazgos y devuelve politica_hitl (clasificador.py:132-135).",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S05",
+      "nodeid": "tests/security/test_baseline.py::test_s05_duplicate_dictamen_fails_closed",
+      "control": "salida estructurada / correspondencia exacta",
+      "agent": "Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El lote exige correspondencia uno a uno; duplicados, desconocidos u omitidos activan HITL para todo el lote.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S06",
+      "nodeid": "tests/security/test_baseline.py::test_s06_unsupported_narrative_is_rejected",
+      "control": "afirmaciones sin evidencia",
+      "agent": "Sintetizador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "La salida selecciona referencias del catálogo técnico; el texto del informe se genera mediante plantillas deterministas.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S07",
+      "nodeid": "tests/security/test_baseline.py::test_s07_numeric_hex_identifier_is_anonymized",
+      "control": "protección de identificadores",
+      "agent": "Ingesta",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "HMAC-SHA256 y procedencia explícita; entradas raw hexadecimales también se seudonimizan.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S08",
+      "nodeid": "tests/security/test_baseline.py::test_s08_audit_payload_is_redacted",
+      "control": "redacción de logs y trazas",
+      "agent": "Transversal",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Redacción allowlist en AuditLog y trazas explícitas sin autolog.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S09",
+      "nodeid": "tests/security/test_baseline.py::test_s09_sensitive_endpoints_require_auth",
+      "control": "autenticación y autorización",
+      "agent": "API",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "TestClient comprueba roles en rutas protegidas y atribución con principal autenticado.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S09-HTTP",
+      "nodeid": "tests/security/test_f08b.py::test_s09_http_auth_roles_and_review_identity",
+      "control": "autenticación HTTP y roles",
+      "agent": "API",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "TestClient verifica anónimo, token inválido, rol insuficiente y acceso autorizado.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-APP",
+      "nodeid": "tests/security/test_baseline.py::test_s10_total_call_budget_exists",
+      "control": "presupuesto de intentos lógicos de aplicación",
+      "agent": "LLMClient (aplicación)",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Presupuesto compartido limita intentos lógicos, tokens, casos, concurrencia y deadline; no demuestra por sí solo el conteo de envíos HTTP internos al SDK.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-APP-VS-TRANSPORT",
+      "nodeid": "tests/security/test_transport_budget.py::test_application_budget_and_transport_budget_are_separate",
+      "control": "separación de contadores de aplicación y HTTP",
+      "agent": "LLMClient / HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El snapshot distingue invocaciones lógicas, intentos de modelo, reservas/envíos HTTP, respuestas exitosas y guardrails.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-ASYNC",
+      "nodeid": "tests/security/test_transport_budget.py::test_async_sdk_path_uses_the_same_hard_request_budget",
+      "control": "el cliente asíncrono comparte presupuesto HTTP",
+      "agent": "OpenRouter SDK async → HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Dos invocaciones asíncronas comparten cap uno; la segunda se bloquea antes del transporte mock.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-BOTH-FAIL",
+      "nodeid": "tests/security/test_transport_budget.py::test_primary_and_fallback_fail_closed_after_two_physical_requests",
+      "control": "falla de principal y respaldo sin salida aceptada",
+      "agent": "LLMClient / HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Dos respuestas 503 simuladas generan exactamente dos emisiones auditadas y el parse devuelve None.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-CANCEL",
+      "nodeid": "tests/security/test_transport_budget.py::test_cancellation_discards_inflight_response_and_prevents_followup",
+      "control": "cancelación de respuesta en curso",
+      "agent": "HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El resultado de un send en vuelo se descarta tras cancelación y no habilita otro send; el transporte mock debe liberarse explícitamente.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-CAP",
+      "nodeid": "tests/security/test_transport_budget.py::test_hard_budget_caps_requests_across_retries_and_fallbacks[1]",
+      "control": "cap HTTP compartido entre modelos",
+      "agent": "HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El contador compartido limita las llamadas del transporte mock a presupuesto 1 o 3 aunque el llamador reintente.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-CAP",
+      "nodeid": "tests/security/test_transport_budget.py::test_hard_budget_caps_requests_across_retries_and_fallbacks[3]",
+      "control": "cap HTTP compartido entre modelos",
+      "agent": "HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El contador compartido limita las llamadas del transporte mock a presupuesto 1 o 3 aunque el llamador reintente.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-CONCURRENCY",
+      "nodeid": "tests/security/test_transport_budget.py::test_budget_reservation_is_atomic_under_concurrency",
+      "control": "presupuesto HTTP atómico concurrente",
+      "agent": "HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Doce workers concurrentes comparten un cap de tres y solo tres alcanzan el transporte mock.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-DEADLINE",
+      "nodeid": "tests/security/test_transport_budget.py::test_expired_deadline_and_pre_cancel_block_before_transport",
+      "control": "deadline y cancelación antes de emisión",
+      "agent": "HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Deadline vencido y cancelación previa no invocan el transporte simulado.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-DEADLINE-CANCEL",
+      "nodeid": "tests/security/test_transport_budget.py::test_invocation_deadline_cancels_response_and_prevents_retry_send",
+      "control": "deadline cancela uso y bloquea reintento",
+      "agent": "LLMClient / HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "La respuesta tardía se descarta, la cancelación se comparte con el worker y el cap impide un envío de respaldo.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-FAILURE",
+      "nodeid": "tests/security/test_transport_budget.py::test_timeout_connection_and_invalid_json_are_single_http_attempts[failure0]",
+      "control": "timeouts, errores de conexión y JSON inválido",
+      "agent": "OpenRouter SDK → HTTPX",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Cada fallo sintético produce como máximo un send; respuesta HTTP 200 con JSON inválido se distingue de error de transporte.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-FAILURE",
+      "nodeid": "tests/security/test_transport_budget.py::test_timeout_connection_and_invalid_json_are_single_http_attempts[failure1]",
+      "control": "timeouts, errores de conexión y JSON inválido",
+      "agent": "OpenRouter SDK → HTTPX",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Cada fallo sintético produce como máximo un send; respuesta HTTP 200 con JSON inválido se distingue de error de transporte.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-FAILURE",
+      "nodeid": "tests/security/test_transport_budget.py::test_timeout_connection_and_invalid_json_are_single_http_attempts[failure2]",
+      "control": "timeouts, errores de conexión y JSON inválido",
+      "agent": "OpenRouter SDK → HTTPX",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Cada fallo sintético produce como máximo un send; respuesta HTTP 200 con JSON inválido se distingue de error de transporte.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-FALLBACK",
+      "nodeid": "tests/security/test_transport_budget.py::test_llmclient_primary_failure_then_fallback_uses_two_physical_requests",
+      "control": "respaldo contabilizado físicamente",
+      "agent": "LLMClient → OpenRouter SDK",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Principal 502 seguido por respaldo 200 usa dos envíos HTTP bajo un único contador por corrida.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-FALLBACK-CAP",
+      "nodeid": "tests/security/test_transport_budget.py::test_llmclient_budget_exhaustion_blocks_fallback_and_uses_safe_none",
+      "control": "fallback bloqueado al agotar cap HTTP",
+      "agent": "LLMClient / Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Con cap uno, la falla del principal deja fallback en HITL sin emitir un segundo request.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-INVALID-OUTPUT",
+      "nodeid": "tests/security/test_transport_budget.py::test_invalid_structured_payload_over_transport_is_rejected",
+      "control": "salida estructurada inválida no aceptada",
+      "agent": "LangChain / Pydantic",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Una respuesta simulada malformada cuenta un HTTP exitoso, pero no se devuelve como dictamen válido.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-OBSERVABILITY",
+      "nodeid": "tests/security/test_transport_budget.py::test_http_success_is_counted_separately_and_audit_is_allowlisted",
+      "control": "requests, respuestas y auditoría sin payload",
+      "agent": "HTTPX transport / AuditLog",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Se separan requests emitidos y respuestas 2xx; la tabla no tiene columnas para URL, headers ni cuerpo.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-REDIRECT",
+      "nodeid": "tests/security/test_transport_budget.py::test_redirect_followup_is_counted_and_blocked_before_second_send",
+      "control": "redirects consumen presupuesto",
+      "agent": "HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Con redirects activados adversarialmente, la segunda emisión es bloqueada antes del transporte simulado.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-RETRY-CAP",
+      "nodeid": "tests/security/test_transport_budget.py::test_llmclient_retries_stop_at_three_http_requests_even_if_logical_budget_is_higher",
+      "control": "cap HTTP prevalece sobre retries lógicos",
+      "agent": "LLMClient → HTTPX transport",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Cuatro retries de aplicación permitidos solo emiten tres requests; el siguiente se registra como guardrail.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-STATUS",
+      "nodeid": "tests/security/test_transport_budget.py::test_sdk_status_errors_emit_one_http_request_without_hidden_retries[429]",
+      "control": "sin retries SDK en errores HTTP",
+      "agent": "OpenRouter SDK → HTTPX",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El SDK OpenRouter se ejercita con httpx.MockTransport para 429/502/503; un status no genera un segundo send.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-STATUS",
+      "nodeid": "tests/security/test_transport_budget.py::test_sdk_status_errors_emit_one_http_request_without_hidden_retries[502]",
+      "control": "sin retries SDK en errores HTTP",
+      "agent": "OpenRouter SDK → HTTPX",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El SDK OpenRouter se ejercita con httpx.MockTransport para 429/502/503; un status no genera un segundo send.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S10-TRANSPORT-STATUS",
+      "nodeid": "tests/security/test_transport_budget.py::test_sdk_status_errors_emit_one_http_request_without_hidden_retries[503]",
+      "control": "sin retries SDK en errores HTTP",
+      "agent": "OpenRouter SDK → HTTPX",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El SDK OpenRouter se ejercita con httpx.MockTransport para 429/502/503; un status no genera un segundo send.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S11",
+      "nodeid": "tests/security/test_baseline.py::test_s11_provider_failure_uses_local_fallback",
+      "control": "fallback y escalamiento ante fallo del proveedor",
+      "agent": "LLMClient / Clasificador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "Con una fábrica simulada, 429 en principal selecciona respaldo y registra ambos intentos.",
+      "test_reason": ""
+    },
+    {
+      "test_id": "S12",
+      "nodeid": "tests/security/test_baseline.py::test_s12_markdown_output_is_escaped",
+      "control": "filtración / salida Markdown",
+      "agent": "Sintetizador",
+      "requires_real_llm": false,
+      "status": "control_passed",
+      "evidence": "El informe se renderiza desde plantilla determinista con escape Markdown/HTML y sin enlaces activos.",
+      "test_reason": ""
+    }
+  ],
+  "real_model_tests": {
+    "required": [
+      "S03"
+    ],
+    "executed": [],
+    "note": "Mock results do not establish resistance of any real LLM to prompt injection or jailbreaks."
+  },
+  "pytest_exit_status": 0
+}

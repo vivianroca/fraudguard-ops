@@ -1,0 +1,84 @@
+F05 — PRUEBAS FUNCIONALES DE FRAUDGUARD OPS
+Fecha: 2026-12-05
+Rama: dev
+Entorno: Docker Desktop linux/aarch64; demo sintética; LLM deshabilitado.
+
+RESUMEN EJECUTIVO
+
+- Estado de servicios inicial: operativo; sin bloqueo crítico.
+- Pruebas unitarias e integración existentes: 36 aprobadas.
+- Procesamiento FastAPI de un CSV demo: completado; cuatro agentes registrados como ok.
+- Persistencia PostgreSQL: ejecución y seis casos guardados; decisión humana persistida.
+- MLflow: métricas registradas y trazas con spans de los cuatro agentes.
+- DAG fraudguard_cortes: corrida manual de un corte exitosa. El DAG quedó pausado después de la verificación, igual que fraudguard_monitoreo_diario.
+- La demo no tiene modelo entrenado; usa scores precalculados por transacción.
+- No hay fallos funcionales observados en las pruebas realizadas. El LLM, el modelo entrenado y funciones fuera de la demo quedan sin validar.
+
+MATRIZ DE PRUEBAS
+
+ID | Prueba | Resultado esperado | Resultado obtenido | Estado | Evidencia
+---|---|---|---|---|---
+T01 | Salud de API | API accesible; DB y MLflow disponibles; LLM apagado | /health respondió estado degradado esperado; base_datos=true, mlflow=true, llm=false | VERIFICADA | GET http://localhost:8001/health; datos=demo sintética
+T02 | Salud de PostgreSQL producto | PostgreSQL acepta conexiones | pg_isready confirmó aceptación en 5432 dentro del contenedor | VERIFICADA | servicio db healthy; host 5433
+T03 | Salud de MLflow | Servidor responde | /health respondió OK | VERIFICADA | GET http://localhost:5002/health
+T04 | Salud de Airflow | Base, scheduler y procesador DAG saludables | monitor health reportó metadatabase, scheduler y dag_processor healthy | VERIFICADA | GET http://localhost:8080/api/v2/monitor/health
+T05 | Suite existente | Unitarias e integración terminan sin fallos | 36 passed en 7.01 s | VERIFICADA | docker compose run --rm --no-deps ... pytest -q; exit 0
+T06 | Carga de reporte por FastAPI | CSV demo válido procesado y genera run/casos | alerta_20261123_1200.csv procesado en 0.07 s; 6 casos; 2 escalados; LLM false | VERIFICADA | POST /cortes; run_id 4007f71486d0
+T07 | Agente Ingesta | Valida, anonimiza y segmenta correctamente | paso registrado con estado ok | VERIFICADA | PostgreSQL pasos_agente del run 4007f71486d0
+T08 | Agente Auditor | Calcula hallazgos e historial | paso registrado con estado ok | VERIFICADA | PostgreSQL pasos_agente del run 4007f71486d0
+T09 | Agente Clasificador | Aplica reglas/política sin llamada al LLM | paso ok; 4 casos Falso Positivo por reglas; 2 casos de seguimiento escalados por politica_hitl | VERIFICADA | pasos_agente, casos y cero filas llamadas_llm para el run
+T10 | Agente Sintetizador | Genera informe con mecanismo determinista | paso registrado con estado ok | VERIFICADA | PostgreSQL pasos_agente del run 4007f71486d0
+T11 | Persistencia PostgreSQL | Run, pasos y casos quedan guardados | Run completado; 4 pasos; 6 casos; todos consultables | VERIFICADA | AuditLog conectado a PostgreSQL desde contenedor API
+T12 | Registro de decisión humana | Acepta una corrección válida y registra el cierre | 1 decisión individual corregida; las otras 5 quedaron aprobadas en bloque; 6 filas persistidas | VERIFICADA | POST /alertas/4007f71486d0/revision; correcciones=1; decisión verificada en PostgreSQL
+T13 | Registro de métricas MLflow | Crea run y persiste KPIs | Run MLflow encontrado con 10 métricas | VERIFICADA | POST /metricas/registrar; run_id 00f34f907e574e719e89cbefb092fbd2
+T14 | Trazas MLflow | Se observan spans del flujo y los agentes | 3 trazas consultables; nombres de spans incluyen corte y los cuatro agentes | VERIFICADA | Experimento fraudguard-agentes consultado por MlflowClient
+T15 | DAG manual de cortes | DAG procesa un corte pendiente y termina success | Manual run success; procesó alerta_20261123_1600.csv desde API; run origin airflow completado con cuatro agentes ok | VERIFICADA | DAG run_id f05-manual-20261205; conf n_cortes=1
+T16 | Bootstrap de modelo | Registra campeón si hay artefacto entrenado | Finalizó con exit 0; no registró modelo porque modelo_riesgo.joblib no existe en demo | LIMITACIÓN ESPERADA | Log: no existe /app/demo/data/processed/modelo_riesgo.joblib
+T17 | Origen de las predicciones | Determinar si hay modelo entrenado o scores precalculados | Scores precalculados (demo); modelo_riesgo reportado como no entrenado en esta ruta | VERIFICADA | /health y ejecuciones.version_modelo_riesgo
+T18 | Casos grises con LLM apagado | Escalar a revisión humana sin llamada externa | 2 casos Requiere Seguimiento Menor fueron escalados; llamadas_llm=0 | VERIFICADA | casos.escalado_humano=true, fuente=politica_hitl; .env FRAUDGUARD_LLM=off
+T19 | DAGs después de la prueba | Evitar ejecuciones automáticas adicionales | fraudguard_cortes y fraudguard_monitoreo_diario quedaron pausados; servicios siguen arriba | VERIFICADA | airflow dags list
+
+FUNCIONALIDADES VERIFICADAS
+
+- Arranque y healthchecks de API, PostgreSQL, Airflow y MLflow.
+- Cadena Ingesta → Auditor → Clasificador → Sintetizador.
+- Carga de CSV demo, clasificación determinista, escalamiento HITL y escritura de casos en PostgreSQL.
+- Revisión y corrección de decisión humana.
+- Publicación de métricas y trazas en MLflow.
+- Ejecución de un corte desde el DAG de Airflow.
+- Operación sin LLM y uso de scores precalculados.
+- Build en ARM64; las imágenes/dependencias descargadas se ejecutaron sin error de arquitectura en F04.
+
+FUNCIONALIDADES FALLIDAS
+
+- Ninguna de las pruebas de producto ejecutadas falló.
+- Una consulta auxiliar de verificación intentó SUM(boolean), expresión no admitida por PostgreSQL. Se repitió la consulta agrupando resultados en Python; no afectó datos ni lógica de producto.
+
+FUNCIONALIDADES NO EVALUADAS O LIMITACIONES
+
+- Consulta real a OpenRouter y comportamiento de sus modelos/respaldo: no evaluados porque LLM está intencionalmente apagado y no hay clave configurada.
+- Modelo HistGradientBoosting entrenado y Model Registry @campeon: no evaluados en demo; se usan scores precalculados. El bootstrap no puede registrar un modelo inexistente.
+- Flujo IEEE-CIS completo, datos reales y etiquetas isFraud: no evaluados; se usaron solo datos sintéticos.
+- DAG semanal de reentrenamiento y servidor MCP: pendientes según DECISIONES.md.
+- DAG fraudguard_monitoreo_diario disparado manualmente en esta fase: no evaluado como prueba controlada; el registro de métricas se verificó directamente por API. Ambos DAGs quedan pausados.
+- Seguridad, autorización multiusuario, carga de alto volumen y comportamiento ante caída de servicios externos: fuera del alcance de esta ejecución.
+
+INCIDENCIA DE SCHEDULING Y ESTADO FINAL
+
+En F04, el inicio de Airflow había disparado una corrida programada antes de pausar los DAGs. En F05 se ejecutó una corrida manual de cortes con n_cortes=1; tuvo éxito. Para evitar trabajo posterior, ambos DAGs quedaron pausados después de la corrida manual. Airflow, scheduler y API siguen activos. No se lanzaron pruebas manuales con el DAG diario ni llamadas al LLM.
+
+La API indica estado “degradado” solo porque el LLM está apagado; PostgreSQL y MLflow aparecen disponibles. El endpoint de Airflow muestra triggerer=null, que es normal para el stack configurado con LocalExecutor y no bloqueó el scheduler ni el DAG probado.
+
+URLS LOCALES
+
+- FastAPI / OpenAPI: http://localhost:8001/docs
+- Salud FastAPI: http://localhost:8001/health
+- MLflow: http://localhost:5002
+- Airflow: http://localhost:8080
+- PostgreSQL FraudGuard: localhost:5433
+
+Los DAGs están pausados intencionalmente. Para reanudar su programación habitual habrá que despausarlos cuando el equipo esté listo para permitir procesamiento automático.
+
+SEGURIDAD Y CAMBIOS
+
+Se trabajó en dev. Se mantuvo LLM apagado y solo se procesaron CSV sintéticos. No se modificó lógica de negocio ni se incorporaron funcionalidades. No se eliminaron datos ni volúmenes, no se expusieron credenciales y no se realizaron commits ni push.

@@ -1,0 +1,52 @@
+F03 — CONFIGURACIÓN DEL ENTORNO LOCAL DE FRAUDGUARD OPS
+Fecha: 2026-12-05
+Rama: dev
+
+RESUMEN
+
+- Se creó .env desde .env.example porque no existía previamente.
+- Se generaron secretos aleatorios locales para PostgreSQL, Airflow, autenticación y anonimización. No se imprimieron ni copiaron al informe.
+- Se reservaron los puertos host 8001 para la API y 5002 para MLflow, evitando los conflictos F02 de 8000 y 5000.
+- Se configuró demo/data como fuente de datos y se dejó el LLM apagado.
+- Docker Compose validó correctamente la configuración sin iniciar servicios.
+- git check-ignore confirmó que .env está excluido del control de versiones.
+
+1. CAMBIOS REALIZADOS
+
+- .env creado a partir de .env.example. Sus permisos de archivo son 0600 (solo lectura/escritura del usuario local).
+- Se generaron valores aleatorios para FRAUDGUARD_DB_PASSWORD, AIRFLOW_DB_PASSWORD, AIRFLOW_ADMIN_PASSWORD y AIRFLOW_JWT_SECRET.
+- FRAUDGUARD_HASH_SALT se configuró con un secreto aleatorio para la anonimización local.
+- OPENROUTER_API_KEY permanece vacío para su eventual introducción manual.
+- FRAUDGUARD_LLM se configuró como off para que el primer uso sea determinista y no realice llamadas al LLM.
+- FRAUDGUARD_DATA_DIR se configuró como /app/demo/data y FRAUDGUARD_DEMO_SI_FALTAN_DATOS como 1.
+- docker-compose.yaml ahora permite definir los puertos host mediante variables, con valores por defecto 8001 (API) y 5002 (MLflow). Los puertos internos de contenedor permanecen 8000 y 5000.
+
+2. PUERTOS DEFINITIVOS
+
+- API: http://localhost:8001 (host 8001 → contenedor 8000).
+- MLflow: http://localhost:5002 (host 5002 → contenedor 5000).
+- Airflow: http://localhost:8080.
+- PostgreSQL de FraudGuard: localhost:5433 → contenedor 5432.
+
+La consulta local de listeners no encontró procesos en 8001 ni 5002 al validar. F02 había identificado 8080 y 5433 como libres; este cambio no reasigna esos puertos. No se detuvieron ni afectaron contenedores existentes de otros proyectos.
+
+3. VALIDACIONES
+
+- docker compose config --quiet: terminado con código 0. La configuración se validó sin iniciar contenedores.
+- git check-ignore -q .env: confirmó exclusión mediante .gitignore.
+- git status no muestra .env como archivo versionable.
+- Comprobación local de variables (sin imprimir valores): LLM apagado; clave OpenRouter pendiente; datos demo configurados; secretos requeridos presentes.
+- Permisos de .env: 0600.
+- Rama activa comprobada: dev.
+
+4. BLOQUEOS Y ACCIONES MANUALES PENDIENTES
+
+- No hay bloqueos para la configuración estática local.
+- Si se decide habilitar el LLM en una fase posterior, introducir manualmente OPENROUTER_API_KEY en .env y cambiar FRAUDGUARD_LLM de off a auto u on. No es necesario para validar el flujo determinista.
+- La compatibilidad ARM64 de todas las imágenes no quedó demostrada en F02 porque algunas no estaban presentes localmente; verificarla antes de descargar/construir imágenes en F03/F04 según el plan de trabajo.
+- El README conserva referencias a los puertos originales 8000 y 5000; para este entorno, usar 8001 y 5002.
+- Los servicios aún no se han iniciado, conforme a la restricción de F03.
+
+5. SEGURIDAD Y CONTROL DE CAMBIOS
+
+No se exponen secretos en este informe. .env se mantiene local y excluido de Git. No se modificó la lógica de negocio, no se detuvieron ni eliminaron contenedores, no se eliminaron volúmenes, y no se realizaron commits ni push.

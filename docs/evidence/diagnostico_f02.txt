@@ -1,0 +1,101 @@
+F02 — ADAPTACIÓN A CODEX Y VALIDACIÓN DEL ENTORNO
+Fecha: 2026-12-05
+Rama solicitada/revisada: dev
+
+RESUMEN
+
+- Se creó AGENTS.md a partir de CLAUDE.md conservando sus reglas y comandos. CLAUDE.md no se modificó.
+- Se reforzó .gitignore para excluir archivos locales de entorno y ubicaciones/nombres habituales de credenciales, dejando .env.example versionable.
+- Docker Compose pasó la validación estática sin iniciar servicios.
+- Hay conflictos para levantar FraudGuard con los puertos por defecto 8000 y 5000.
+- Docker Desktop está activo en un host linux/arm64. Solo se pudo comprobar localmente la arquitectura ARM64 de la imagen MLflow presente; no se consultaron registros externos.
+
+1. RAMA Y CAMBIOS
+
+La rama activa es dev. No se modificaron CLAUDE.md ni la lógica de negocio. No se instalaron dependencias, detuvieron contenedores, ejecutaron servicios ni realizaron commits o push. No se consumieron APIs de LLM y no se imprimieron valores de credenciales.
+
+Archivos cambiados/creados:
+- AGENTS.md: adaptación de las instrucciones para agentes, basada en CLAUDE.md.
+- .gitignore: exclusiones adicionales para configuraciones locales y archivos comunes de credenciales.
+- diagnostico_f02.txt: este informe.
+
+2. EXCLUSIÓN DE SECRETOS EN GIT
+
+Antes del ajuste, .env ya estaba excluido por .gitignore; git check-ignore confirmó la regla y git ls-files confirmó que .env no está versionado. No existe actualmente un archivo .env en la raíz. No se encontraron archivos con nombres de credenciales o secretos en el árbol revisado.
+
+Se ampliaron las reglas de .gitignore para excluir .env* (excepto .env.example), credentials/, secrets/, archivos *credentials*.json, *secret*.json y extensiones privadas .pem, .key, .p12 y .pfx. Se debe conservar .env.example libre de secretos reales.
+
+3. VERSIONES Y DOCKER DESKTOP
+
+- Docker CLI: 29.9.2, build a82e528.
+- Docker Compose: v5.6.0.
+- Python local: 3.14.4.
+- Motor de Docker: 29.9.2, linux/aarch64.
+- Docker Desktop responde correctamente a docker info; se considera en ejecución.
+
+El proyecto declara Python >=3.12 y usa Python 3.12 en sus imágenes. Para evitar diferencias de compatibilidad con Python local 3.14, la ruta recomendada es ejecutar la aplicación en Docker con Python 3.12.
+
+4. CONTENEDORES Y PUERTOS
+
+Contenedores activos identificados:
+- novadistribuidora-llm-api-1: publica host 8000 hacia contenedor 8000.
+- novadistribuidora-llm-mlflow-1: publica host 5001 hacia contenedor 5000.
+
+Hay además múltiples contenedores detenidos de ejecuciones previas de NovaMercado y demanda-bicis. No se detuvieron ni modificaron.
+
+Estado de puertos solicitado:
+- 8000: ocupado por novadistribuidora-llm-api-1; conflicto directo con la API de FraudGuard.
+- 5000: ocupado por el proceso local ControlCenter; conflicto directo con el puerto publicado por MLflow de FraudGuard.
+- 8080: sin listener identificado; parece disponible.
+- 5433: sin listener identificado; parece disponible.
+
+Recomendación: antes de F03, acordar puertos alternativos para API y MLflow o liberar los actuales coordinando con el dueño de los procesos. No detener contenedores existentes sin autorización.
+
+5. COMPATIBILIDAD APPLE SILICON ARM64
+
+El motor de Docker reporta arquitectura aarch64. La imagen local ghcr.io/mlflow/mlflow:v3.17.2 fue inspeccionada y es linux/arm64.
+
+No se encontraron localmente las imágenes exactas apache/airflow:3.3.2-python3.12, postgres:16.10 ni python:3.12.12-slim-bookworm, por lo que no se pudo verificar su arquitectura local. No se consultaron manifests remotos ni registros de imágenes. Dockerfile no fija linux/amd64. La compatibilidad completa de todas las imágenes y wheels debe confirmarse en F03 antes del build.
+
+6. VALIDACIÓN DE DOCKER COMPOSE
+
+La primera validación falló porque .env no existe y Compose requiere ese archivo mediante env_file. Se repitió docker compose config --no-env-resolution --quiet, inyectando en el proceso valores temporales no sensibles para las variables obligatorias de interpolación. Resultado: código de salida 0; sintaxis y consistencia estática válidas.
+
+La validación no inició servicios y no resolvió el contenido del env_file. Para validar la configuración efectiva en F03, crear .env con valores locales antes de volver a ejecutar la validación.
+
+7. VARIABLES PARA CONFIGURAR .ENV EN F03
+
+Obligatorias por Compose:
+- FRAUDGUARD_DB_USER
+- FRAUDGUARD_DB_PASSWORD
+- AIRFLOW_DB_USER
+- AIRFLOW_DB_PASSWORD
+- AIRFLOW_ADMIN_PASSWORD
+- AIRFLOW_JWT_SECRET
+
+Opcionales o con valor por defecto indicados en .env.example:
+- OPENROUTER_API_KEY (opcional; sin clave funciona el modo determinista)
+- FRAUDGUARD_MODELO
+- FRAUDGUARD_MODELO_RESPALDO
+- FRAUDGUARD_LLM_TIMEOUT_S
+- FRAUDGUARD_LLM_MAX_RETRIES
+- FRAUDGUARD_LLM
+- FRAUDGUARD_HASH_SALT
+
+El código acepta variables adicionales para rutas de datos, base local, método de salida estructurada, seguimiento MLflow, registro del modelo y URL de API. No son necesarias para la configuración inicial de Docker Compose porque algunas se asignan desde el propio compose.
+
+8. BLOQUEOS Y RECOMENDACIONES PARA F03
+
+Bloqueos inmediatos:
+- El puerto 8000 está publicado por otro proyecto.
+- El puerto 5000 tiene listener del sistema local.
+- No existe .env; Compose normal requiere ese archivo.
+- La arquitectura ARM64 de Airflow y de las imágenes base de API/PostgreSQL no se verificó localmente.
+
+Recomendaciones:
+1. Mantenerse en la rama dev y revisar los cambios de AGENTS.md y .gitignore.
+2. Preparar .env local a partir de .env.example, sustituyendo placeholders por credenciales seguras y sin compartir el archivo.
+3. Resolver el uso de los puertos 8000 y 5000 mediante puertos alternativos o disponibilidad coordinada, sin detener los contenedores activos.
+4. Confirmar ARM64 de las imágenes necesarias antes de descargar o construir; si no hay soporte, elegir tags multiplataforma compatibles o acordar una estrategia explícita.
+5. Ejecutar docker compose config con el .env ya preparado y revisar el resultado sin imprimir secretos.
+6. Solo después de resolver estos puntos, planificar el primer arranque de servicios en una fase autorizada.

@@ -1,0 +1,116 @@
+{
+  "phase": "F09-B OpenRouter Integration & Model Readiness",
+  "snapshot_utc": "2026-12-05T20:52:21.435878+00:00",
+  "branch": "dev",
+  "environment": {
+    "api_key_configured": true,
+    "llm_final": "off",
+    "primary": "upstage/solar-mini-4-5",
+    "fallback": "deepseek/deepseek-v4.1-flash-1017",
+    "dag_ids_paused": [
+      "fraudguard_cortes",
+      "fraudguard_monitoreo_diario"
+    ]
+  },
+  "preflight": {
+    "compose_config_valid": true,
+    "api_preflight_healthy": true,
+    "postgres_healthy": true,
+    "mlflow_healthy": true,
+    "airflow_healthy": true,
+    "estimated_budget_usd_three_app_attempts": 0.0049608,
+    "authorized_budget_usd": 0.1,
+    "budget_bound_assumptions": "<=10,000 input tokens and <=256 output tokens per attempt; provider max_price USD 0.15/M input and 0.60/M output"
+  },
+  "synthetic_case": {
+    "file": "f09b_synthetic.csv",
+    "alert_id": "F09B-SYNTH-001",
+    "transaction_count": 1,
+    "expected": "unknown client/no history; gray path; escalate to human review",
+    "persistent_identifiers_sent": false
+  },
+  "attempts": {
+    "application_logged_attempts": 2,
+    "transport_http_requests_observed_in_captured_logs": {
+      "status_502": 14,
+      "status_200": 1,
+      "exact_total_confidence": "captured excerpt; daemon recreation interrupted full log retention"
+    },
+    "classifier_primary": {
+      "requested_model": "upstage/solar-mini-4-5",
+      "result": "timeout",
+      "latency_ms": 50346.127,
+      "input_tokens": null,
+      "output_tokens": null,
+      "reasoning_tokens": null,
+      "actual_cost_usd": null,
+      "schema_valid": null,
+      "evidence_valid": null
+    },
+    "classifier_fallback": {
+      "requested_model": "deepseek/deepseek-v4.1-flash-1017",
+      "model_used": "deepseek/deepseek-v4.1-flash-1017",
+      "provider": null,
+      "result": "structured response and evidence validator passed",
+      "latency_ms": 1980.792,
+      "input_tokens": 1042,
+      "output_tokens": 250,
+      "reasoning_tokens": 176,
+      "actual_cost_usd": 0.000191478,
+      "cap_based_cost_estimate_usd": 0.0003063,
+      "schema_valid": true,
+      "evidence_valid": true,
+      "request_id": "gen-1796503639-Zw4aOVdz7YbHauQFb3C6",
+      "classification_correctness": "not established; API response absent and run was interrupted"
+    },
+    "synthesizer": {
+      "result": "not evaluated; no completed call/response record",
+      "latency_ms": null,
+      "schema_valid": null,
+      "evidence_valid": null
+    }
+  },
+  "persistence": {
+    "postgres_call_rows_for_run": 2,
+    "postgres_run_id": "dc8909e2d08b",
+    "run_status": "en_proceso after controlled API recreation",
+    "mlflow_matching_traces": 1,
+    "mlflow_trace_state": "IN_PROGRESS",
+    "mlflow_spans": 4,
+    "synthetic_client_id_in_trace": false,
+    "transaction_id_in_trace": false,
+    "prompt_text_in_trace": false,
+    "api_key_in_trace": false
+  },
+  "guardrails": {
+    "require_parameters": true,
+    "allow_fallbacks": false,
+    "data_collection": "deny",
+    "zdr": true,
+    "max_price": {
+      "prompt": 0.15,
+      "completion": 0.6
+    },
+    "application_budget": 3,
+    "retries_configured_for_smoke": 0,
+    "no_more_inferences_after_provider_502s": true
+  },
+  "outcome": {
+    "status": "BLOCKED_PARTIAL",
+    "reason": "Provider returned repeated HTTP 502s; captured logs show transport activity beyond the intended three-inference ceiling despite application-level max_calls=3 and max_retries=0. The API was recreated to stop further requests. The live Synthesizer test was deliberately not attempted.",
+    "additional_real_inferences_after_abort": 0,
+    "llm_disabled_after_test": true,
+    "dags_remained_paused": true
+  },
+  "limitations": [
+    "Captured HTTP logs show 14 responses with status 502 and one 200; database records only two application-level model attempts. Transport retry accounting is not currently bounded/audited by the application budget.",
+    "Actual billing total for failed 502 transport requests is not observable from local records; successful usage recorded USD 0.000191478. Provider max_price plus per-call token limits give a conservative observed-15-request cap of USD 0.024804, below USD 0.10, but this is not invoice-confirmed.",
+    "No live Synthesizer validation, complete API response, or classification correctness determination.",
+    "No OpenRouter adversarial-security or comparative-performance benchmark was performed."
+  ],
+  "follow_up": {
+    "must_fix_before_repeat": "Enforce a transport-level no-retry/attempt counter or use an HTTP transport with retries explicitly disabled; first reproduce with mocked transport. Then repeat under a hard request count and confirm provider billing before enabling routine use.",
+    "preserve_dags_paused": true,
+    "do_not_enable_llm_by_default": true
+  }
+}

@@ -1,10 +1,10 @@
-# FraudGuard Ops: triaje multiagente de alertas de fraude en producción.
+# FraudGuard Ops: prototipo multiagente de triaje de alertas de fraude.
 #
 #   cp .env.example .env            # credenciales locales (no se versionan)
 #   docker compose up -d --build
 #
-# API:     http://localhost:8000/docs
-# MLflow:  http://localhost:5000
+# API:     http://127.0.0.1:8001/docs
+# MLflow:  http://127.0.0.1:5002
 # Airflow: http://localhost:8080   (usuario admin, contraseña AIRFLOW_ADMIN_PASSWORD)
 #
 # Datos: ./data/{processed,reports} (IEEE-CIS procesado con fraudguard.data_prep). Si no existen,
@@ -27,7 +27,8 @@ x-airflow-comun: &airflow-comun
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:?definir en .env}:${AIRFLOW_DB_PASSWORD:?definir en .env}@airflow-db/airflow
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    # Instalaciones limpias requieren activación deliberada de los DAGs desde Airflow.
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?definir en .env}
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
