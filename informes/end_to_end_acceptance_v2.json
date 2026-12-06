@@ -1,0 +1,196 @@
+{
+  "phase": "F11-B",
+  "date": "2026-12-05",
+  "branch": "dev",
+  "credential_diagnosis": {
+    "local_env_file_exists": true,
+    "local_env_key_present": true,
+    "current_host_shell_key_present": false,
+    "docker_compose_resolved_key_present": true,
+    "persistent_api_container_key_present": true,
+    "ephemeral_f10_process_key_present": true,
+    "f10_mechanism": "F10 reported the key present in its one-off API service container. Compose's shared API service configuration resolves OPENROUTER_API_KEY from the ignored .env file, and one-off `docker compose run api ...` inherits that service environment.",
+    "persistent_llm_mode": "off",
+    "reason_f11_initial_diagnosis_was_wrong": "The /health handler treated every llm_enabled=false state as a missing key. The key was present; FRAUDGUARD_LLM=off independently disabled persistent inference.",
+    "health_message_corrected": true,
+    "secret_value_read_or_recorded": false
+  },
+  "deployment": {
+    "branch": "dev",
+    "rebuilt_api_only": true,
+    "recreated_api_only": true,
+    "persistent_llm_mode": "off",
+    "persistent_llm_enabled": false,
+    "openrouter_key_present": true,
+    "input_guardrail": {
+      "new_env_name": "FRAUDGUARD_LLM_MAX_INPUT_BYTES_UTF8",
+      "unit": "UTF-8 bytes of combined system and user messages",
+      "effective_limit": 2000,
+      "legacy_env_name": "FRAUDGUARD_LLM_MAX_INPUT_TOKENS",
+      "legacy_compatibility_verified": true,
+      "persistent_config_new_and_legacy_values_equal": true
+    },
+    "postgres_schema": {
+      "solicitudes_http_llm_present": true,
+      "invocacion_id_present": true,
+      "llamadas_llm_stop_reason_type": "TEXT"
+    },
+    "services": {
+      "api": "healthy; published on 127.0.0.1:8001",
+      "postgresql": "healthy; published on 127.0.0.1:5433",
+      "mlflow": "healthy; published on 127.0.0.1:5002",
+      "airflow_api": "healthy; published on 127.0.0.1:8080"
+    },
+    "dags": {
+      "fraudguard_cortes": "paused",
+      "fraudguard_monitoreo_diario": "paused"
+    }
+  },
+  "acceptance_preflight": {
+    "synthetic_fixture": "one transaction, new synthetic client, no real identifiers or personal data",
+    "expected_business_result": "preserve the R07 no-history case for human review; do not auto-dismiss as false positive",
+    "main_model": "deepseek/deepseek-v4.1-flash-1017",
+    "backup_model_for_this_run": "disabled by empty per-process value; no generative fallback",
+    "reasoning_effort": "medium",
+    "output_token_limit": 2000,
+    "input_utf8_byte_limit": 2000,
+    "logical_budget": 2,
+    "http_budget": 2,
+    "retries": 0,
+    "concurrency": 1,
+    "timeout_seconds": 30,
+    "deadline_seconds": 45,
+    "configured_price_caps_usd_per_million": {
+      "input": 0.15,
+      "output": 0.6
+    },
+    "zdr": true,
+    "data_collection": "deny",
+    "require_parameters": true,
+    "allow_fallbacks": false,
+    "prompt_sizes_utf8_bytes": {
+      "classifier": 1927,
+      "synthesizer": 947
+    },
+    "pydantic_json_schema_sizes_utf8_bytes": {
+      "classifier": 1164,
+      "synthesizer": 789
+    },
+    "cost_envelope": {
+      "input_envelope_tokens_per_request_including_prompt_schema_and_http_wrapper": 7000,
+      "output_tokens_per_request": 2000,
+      "max_cost_per_request_usd": 0.00225,
+      "two_request_reserved_max_usd": 0.0045,
+      "authorized_max_usd": 0.01,
+      "within_budget": true,
+      "method": "Conservative F10 input envelope of 7000 tokens/request, regardless of UTF-8 byte count, plus 2000 output tokens/request at enforced configured per-token price caps."
+    }
+  },
+  "end_to_end": {
+    "api_interface": "Authenticated FastAPI TestClient upload endpoint using normal API authorization and pipeline code",
+    "upload_status": 200,
+    "run_id": "dc0380881a4c",
+    "stages": {
+      "ingesta": "completed; raw synthetic client identifier passed through configured HMAC pseudonymization",
+      "auditor": "completed; no-history rule R07",
+      "classifier": {
+        "real_model_call": true,
+        "model_suggestion": "Requiere Seguimiento Menor",
+        "model_confidence": 0.4,
+        "final_category": "Requiere Seguimiento Menor",
+        "final_source": "politica_hitl",
+        "hitl_required": true,
+        "pydantic_structural_validation": true,
+        "evidence_validation": true,
+        "business_policy": "confidence below the configured threshold retained the case for human review"
+      },
+      "synthesizer": {
+        "real_model_call": true,
+        "selection_source": "llm",
+        "pydantic_structural_validation": true,
+        "evidence_validation": true,
+        "report_rendering": "deterministic project template",
+        "report_category_matches_classifier": true,
+        "references_in_report": ["EV-C0001-METRICAS", "EV-C0001-R07"],
+        "unsafe_active_content_detected": false
+      },
+      "postgresql": {
+        "run_state": "completado",
+        "case_count": 1,
+        "report_persisted": true,
+        "report_matches_authenticated_api_response": true,
+        "human_review_required_persisted": true,
+        "classifier_calls_and_http_rows_correlate_by_invocacion_id": true
+      },
+      "mlflow": {
+        "experiment": "fraudguard-agentes",
+        "trace_id": "tr-d068fcff2f34fd6b91759931f2509e88",
+        "trace_state": "OK",
+        "run_id_correlated_in_trace_metadata_and_spans": true,
+        "span_names": [
+          "corte",
+          "Agente 1 - Ingesta y Segmentación",
+          "Agente 2 - Auditor de Reglas e Historial",
+          "Agente 3 - Clasificador y Filtro de FP",
+          "openrouter_inference",
+          "Agente 4 - Sintetizador Ejecutivo",
+          "openrouter_inference"
+        ],
+        "prompts_or_raw_reasoning_printed": false
+      },
+      "human_review_queue": {
+        "endpoint": "GET /alertas/{run_id}?solo_escalados=true",
+        "authenticated_status": 200,
+        "pending_escalated_cases": 1,
+        "human_decision_recorded": false
+      }
+    }
+  },
+  "inference_telemetry": {
+    "real_http_requests": 2,
+    "per_component_http_requests": {
+      "classifier": 1,
+      "synthesizer": 1
+    },
+    "http_statuses": [200, 200],
+    "logical_calls": 2,
+    "retries": 0,
+    "backup_model_calls": 0,
+    "provider_name_available": false,
+    "provider_finish_reason_available": false,
+    "application_stop_reasons": ["ok", "ok"],
+    "tokens": {
+      "input": 964,
+      "output_including_reasoning": 671,
+      "reasoning": 558,
+      "output_not_reasoning": 113
+    },
+    "latency_ms": {
+      "http": [3225.9, 2565.1],
+      "logical": [3654.8, 2604.9]
+    },
+    "actual_cost_usd": 0.00038514,
+    "estimated_cost_usd": 0.0005472,
+    "reserved_cost_ceiling_usd": 0.0045,
+    "cost_within_authorized_budget": true,
+    "all_responses_structurally_valid": true,
+    "all_evidence_valid": true
+  },
+  "fallback_accounting": {
+    "classifier_generative_success": true,
+    "synthesizer_generative_selection_success": true,
+    "deterministic_classifier_fallback_used": false,
+    "deterministic_synthesizer_selection_fallback_used": false,
+    "deterministic_report_template_used": true,
+    "note": "The Synthesizer's LLM selected evidence; the project template still rendered the report deterministically as designed."
+  },
+  "final_state": {
+    "persistent_llm_mode": "off",
+    "persistent_llm_enabled": false,
+    "dags_paused": true,
+    "exactly_two_inference_http_requests_emitted": true,
+    "no_f10_benchmark_repeated": true,
+    "no_secret_value_recorded": true,
+    "no_commits_or_push": true
+  }
+}

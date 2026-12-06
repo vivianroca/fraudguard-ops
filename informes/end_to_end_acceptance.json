@@ -1,0 +1,126 @@
+{
+  "phase": "F11",
+  "branch": "dev",
+  "acceptance_status": "BLOCKED_FOR_LIVE_INFERENCE",
+  "synthetic_only": true,
+  "authorization": {
+    "max_http_inference_requests": 2,
+    "max_cost_usd": 0.01,
+    "actual_http_inference_requests": 0,
+    "actual_cost_usd": 0.0,
+    "reason_stopped": "OPENROUTER_API_KEY is absent in the deployed API environment; live calls were not attempted."
+  },
+  "configuration_preflight": {
+    "main_model": "deepseek/deepseek-v4.1-flash-1017",
+    "backup_model": "z-ai/glm-5.3-flash",
+    "challenger": "qwen/qwen4-35b-a3b",
+    "reasoning_effort_main": "medium",
+    "max_output_tokens": 2000,
+    "max_input_bytes_utf8": 2000,
+    "max_logical_calls": 2,
+    "max_http_requests": 2,
+    "retries": 0,
+    "concurrency": 1,
+    "timeout_seconds": 30,
+    "deadline_seconds": 45,
+    "generative_fallback": "disabled for the proposed test; no request was made",
+    "backup_disabled_for_test": "would need to be explicitly empty in the isolated acceptance process",
+    "privacy_routing": {
+      "zdr": true,
+      "data_collection": "deny",
+      "require_parameters": true,
+      "allow_fallbacks": false,
+      "price_caps_usd_per_million": {
+        "input": 0.15,
+        "output": 0.6
+      }
+    },
+    "cost_envelope": {
+      "assumed_input_tokens_per_request": 2000,
+      "max_output_tokens_per_request": 2000,
+      "max_cost_per_request_usd": 0.0015,
+      "two_request_reserved_cost_usd": 0.003,
+      "within_authorized_budget": true,
+      "note": "Conservative token envelope using the configured price caps; actual provider tokenization is unknown until a response."
+    }
+  },
+  "synthetic_case": {
+    "scenario": "single new customer with one synthetic transaction and no history",
+    "expected_business_policy": "human review; no automatic false-positive dismissal",
+    "preflight": {
+      "method": "normal run_pipeline with a local capture mock returning no model result",
+      "real_http_requests": 0,
+      "ingestion": "passed",
+      "auditor": "passed; R07 no-history evidence",
+      "classifier": {
+        "observed_category": "Requiere Seguimiento Menor",
+        "observed_source": "politica_hitl",
+        "human_review": true,
+        "status": "SAFE_DETERMINISTIC_FALLBACK"
+      },
+      "synthesizer": {
+        "observed_source": "plantilla",
+        "status": "DETERMINISTIC_TEMPLATE_FALLBACK"
+      },
+      "prompt_preflight": [
+        {
+          "component": "Clasificador",
+          "prompt_utf8_bytes": 1927,
+          "pydantic_json_schema_utf8_bytes": 1164,
+          "within_2000_byte_input_limit": true
+        },
+        {
+          "component": "Sintetizador",
+          "prompt_utf8_bytes": 947,
+          "pydantic_json_schema_utf8_bytes": 789,
+          "within_2000_byte_input_limit": true
+        }
+      ],
+      "persistence": "temporary SQLite only; production PostgreSQL was not written by the preflight",
+      "mlflow": "not part of local prompt-size mock preflight"
+    }
+  },
+  "deployed_environment": {
+    "api_health": "degraded",
+    "postgresql": "healthy",
+    "mlflow": "healthy",
+    "airflow_api": "healthy",
+    "llm_enabled": false,
+    "openrouter_key_present": false,
+    "api_port_binding": "127.0.0.1:8001",
+    "postgres_port_binding": "127.0.0.1:5433",
+    "mlflow_port_binding": "127.0.0.1:5002",
+    "airflow_port_binding": "127.0.0.1:8080",
+    "dags": {
+      "fraudguard_cortes": "paused",
+      "fraudguard_monitoreo_diario": "paused"
+    },
+    "source_config_rename_deployed": false
+  },
+  "live_validation": {
+    "ingestion": "verified only in local synthetic mock preflight",
+    "auditor": "verified only in local synthetic mock preflight",
+    "classifier_real_generation": "not evaluated",
+    "synthesizer_real_generation": "not evaluated",
+    "postgresql_acceptance_run": "not created",
+    "mlflow_acceptance_trace": "not created",
+    "human_review_queue_live": "not evaluated",
+    "classification_semantics": "not evaluated against a live model response",
+    "structural_model_output": "not evaluated",
+    "evidence_model_output": "not evaluated"
+  },
+  "regression": {
+    "command": "docker compose run --rm --no-deps -e FRAUDGUARD_LLM=off -e OPENROUTER_API_KEY= -e FRAUDGUARD_LLM_MAX_CALLS_PER_RUN=6 -e FRAUDGUARD_LLM_MAX_HTTP_REQUESTS_PER_RUN=6 -e FRAUDGUARD_LLM_MAX_CONCURRENCY=4 -v $PWD:/app api python -m pytest -q tests tests/security",
+    "real_external_connections": 0,
+    "passed": 108,
+    "failed": 0,
+    "skipped": 2,
+    "skipped_reason": "PostgreSQL-specific tests require FRAUDGUARD_TEST_POSTGRES=1; the complete production DB was not mutated by this regression run."
+  },
+  "final_state": {
+    "llm_off": true,
+    "dags_paused": true,
+    "no_live_inferences": true,
+    "no_commits_or_push": true
+  }
+}

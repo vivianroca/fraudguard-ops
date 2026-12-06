@@ -44,7 +44,7 @@ class BaseAgent(Generic[I, O]):
         except Exception as e:
             self.audit.log_step(self.run_id, self.nombre, inicio, (time.perf_counter() - t0) * 1000,
                                 "error", entrada=self._loggable_input(data), herramientas=self._tools_used,
-                                error=f"{type(e).__name__}: {e}")
+                                error=type(e).__name__)
             raise
         self.audit.log_step(self.run_id, self.nombre, inicio, (time.perf_counter() - t0) * 1000, "ok",
                             entrada=self._loggable_input(data), salida=out, herramientas=self._tools_used)

@@ -56,7 +56,8 @@ def _reporte():
 
 
 def run_all(audit, perfiles, listas, contenido=None):
-    ing = IngestaAgent(audit, "t").run(IngestaInput(nombre_archivo="r.csv", contenido_csv=contenido or _reporte()))
+    ing = IngestaAgent(audit, "t").run(IngestaInput(nombre_archivo="r.csv", contenido_csv=contenido or _reporte(),
+                                                     id_provenance="hmac_sha256_v1"))
     aud = AuditorAgent(audit, "t", perfiles, listas, usar_modelo=False).run(ing)
     cla = ClasificadorAgent(audit, "t", llm=None).run(aud)
     inf = SintetizadorAgent(audit, "t", llm=None).run(SintetizadorInput(auditoria=aud, clasificacion=cla))
@@ -84,11 +85,12 @@ def test_anonimiza_pii(audit):
     rows = [dict(_tx(1, "cliente-real-123", 10), nombre="Juan Pérez")]
     out = IngestaAgent(audit, "t").run(IngestaInput(nombre_archivo="r.csv", contenido_csv=_csv(rows)))
     assert "nombre" in out.pii_removida
-    assert out.casos[0].cliente_id != "cliente-real-123" and len(out.casos[0].cliente_id) == 16
+    assert out.casos[0].cliente_id != "cliente-real-123" and len(out.casos[0].cliente_id) == 64
 
 
 def test_segmentacion(audit):
-    out = IngestaAgent(audit, "t").run(IngestaInput(nombre_archivo="r.csv", contenido_csv=_reporte()))
+    out = IngestaAgent(audit, "t").run(IngestaInput(nombre_archivo="r.csv", contenido_csv=_reporte(),
+                                                     id_provenance="hmac_sha256_v1"))
     seg = {c.cliente_id: c.segmento for c in out.casos}
     assert seg[CLI_BLOQ] == "Alto" and seg[CLI_NUEVO] == "Alto" and seg[CLI_OK] == "Bajo"
 
@@ -124,31 +126,31 @@ def _caso_gris(audit, perfiles, listas):
 
 def test_politica_confianza_baja_escala(audit, perfiles, listas):
     c = _caso_gris(audit, perfiles, listas)
-    d = DictamenLLM(cliente_id=c.cliente_id, categoria=config.CAT_FRAUDE, confianza=0.6,
-                    justificacion="x", reglas_citadas=["R01"])
+    d = DictamenLLM(caso_ref="caso-0001", categoria=config.CAT_FRAUDE, confianza=0.6,
+                    reglas_citadas=["R01"], evidencia_refs=["EV-C0001-METRICAS"])
     out = aplicar_politica(c, d, config.rules()["clasificador"])
     assert out.categoria == config.CAT_SEGUIMIENTO and out.escalado_humano
 
 
 def test_politica_no_descarta_regla_dura(audit, perfiles, listas):
     c = _caso_gris(audit, perfiles, listas)
-    d = DictamenLLM(cliente_id=c.cliente_id, categoria=config.CAT_FP, confianza=0.99,
-                    justificacion="x", reglas_citadas=["R01"])
+    d = DictamenLLM(caso_ref="caso-0001", categoria=config.CAT_FP, confianza=0.99,
+                    reglas_citadas=["R01"], evidencia_refs=["EV-C0001-METRICAS"])
     assert aplicar_politica(c, d, config.rules()["clasificador"]).categoria == config.CAT_SEGUIMIENTO
 
 
 def test_politica_rechaza_reglas_inventadas(audit, perfiles, listas):
     c = _caso_gris(audit, perfiles, listas)
-    d = DictamenLLM(cliente_id=c.cliente_id, categoria=config.CAT_FRAUDE, confianza=0.95,
-                    justificacion="x", reglas_citadas=["R99"])
+    d = DictamenLLM(caso_ref="caso-0001", categoria=config.CAT_FRAUDE, confianza=0.95,
+                    reglas_citadas=["R99"], evidencia_refs=["EV-C0001-METRICAS"])
     out = aplicar_politica(c, d, config.rules()["clasificador"])
     assert out.categoria == config.CAT_SEGUIMIENTO and "no activadas" in out.motivo
 
 
 def test_politica_acepta_llm_confiable(audit, perfiles, listas):
     c = _caso_gris(audit, perfiles, listas)
-    d = DictamenLLM(cliente_id=c.cliente_id, categoria=config.CAT_FRAUDE, confianza=0.95,
-                    justificacion="Lista de bloqueo y montos altos", reglas_citadas=["R01"])
+    d = DictamenLLM(caso_ref="caso-0001", categoria=config.CAT_FRAUDE, confianza=0.95,
+                    reglas_citadas=["R01"], evidencia_refs=["EV-C0001-METRICAS"])
     out = aplicar_politica(c, d, config.rules()["clasificador"])
     assert out.categoria == config.CAT_FRAUDE and out.fuente == "llm"
 

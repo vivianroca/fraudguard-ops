@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 
 import numpy as np
@@ -47,7 +48,10 @@ REPORT_COLUMNS = [
 
 
 def sha(value: str) -> str:
-    return hashlib.sha256(f"{config.HASH_SALT}|{value}".encode()).hexdigest()[:16]
+    if not config.HASH_SALT:
+        raise ValueError("FRAUDGUARD_HASH_SALT debe configurarse para HMAC-SHA256")
+    key = hashlib.sha256(config.HASH_SALT.encode()).digest()
+    return hmac.new(key, value.encode(), hashlib.sha256).hexdigest()
 
 
 def _hash_series(s: pd.Series) -> pd.Series:
@@ -170,6 +174,7 @@ def build_reports(sim: pd.DataFrame) -> pd.DataFrame:
                 "archivo": fname, "id_alerta": report_id, "fecha": f"{day_ts:%Y-%m-%d}",
                 "semana_iso": f"{day_ts.isocalendar().year}-W{day_ts.isocalendar().week:02d}",
                 "corte": corte, "n_transacciones": len(out), "n_clientes": len(flagged),
+                "id_provenance": "hmac_sha256_v1",
             })
     return pd.DataFrame(index_rows)
 

@@ -1,0 +1,110 @@
+F12-A — Fraud DNA: descubrimiento de perfilamiento conductual
+Fecha: 2026-12-05
+Rama: dev
+Tipo de fase: diagnóstico y diseño; no se implementó Fraud DNA
+
+RESUMEN EJECUTIVO
+
+La fuente actualmente seleccionada por FraudGuard es `demo/data`, una demo sintética. No hay archivos originales IEEE-CIS en `data/`, ni ground truth local. La demo contiene 649 perfiles agregados y 2.915 transacciones en 15 cortes de cinco días. Los perfiles no conservan la secuencia de transacciones ni los días de actividad; los cortes solo contienen casos que pasaron un filtro de alertas. Por tanto, no hay una historia temporal completa con la que validar Fraud DNA o comparar ventanas conductuales de forma representativa.
+
+El Auditor ya tiene perfiles por cliente, medias/desviaciones históricas, z-scores R04/R05, R07 de historial insuficiente, ráfagas R10, reglas de tarjetas/productos y un score supervisado o precalculado. Fraud DNA debe aportar snapshots versionados, distribuciones robustas y comparaciones recientes/históricas a una fecha `as_of`; no debe renombrar R04/R05.
+
+La recomendación es bloquear el perfilamiento operacional hasta disponer de eventos completos. Para un MVP posterior: estado de perfil y métricas robustas por entidad/ventana en modo sombra, sin alimentar el clasificador, sin probabilidad de fraude y sin tocar umbrales. Usar PostgreSQL, Python, Airflow y MLflow existentes.
+
+1. INVENTARIO DE DATOS
+
+| Fuente | Estado comprobado | Cobertura/uso |
+|---|---|---|
+| `data/` local | Vacío; 0 archivos. No existe `data/raw/train_transaction.csv` ni `train_identity.csv`. | No se pudo medir cobertura, faltantes ni cardinalidad del IEEE-CIS real. No se descargó nada. |
+| `demo/data/processed/perfiles_clientes.parquet` | Sintético, 649 filas/entidades, 9 columnas de perfil. | `dias_activos`, medias/std de transacciones por día, total de tx, media/std/máximo de monto y última fecha. Una fila por entidad; no hay eventos históricos. |
+| `demo/data/processed/scores_transacciones.parquet` | Sintético, 2.915 IDs de transacción, 2.915 scores, ninguno faltante. | Scores precalculados por el generador; no son inferencia de un HistGradientBoosting entrenado localmente. |
+| `demo/data/reports/` | 15 CSV sintéticos del 23 al 27 de noviembre de 2026; 2.915 filas. | Solo casos de cortes que pasaron reglas del generador. No es flujo completo. |
+| Ground truth | No existe en demo; tampoco existe IEEE-CIS local. | Los tipos latentes usados por el generador no son una tabla de etiquetas evaluable. |
+| PostgreSQL | Consultado solo para esquema y conteos agregados. | No tiene tabla de eventos transaccionales ni tabla de perfiles/snapshots. `casos` guarda métricas de caso y hallazgos. |
+
+Agregados de la demo, sin mostrar registros ni IDs:
+
+- 467 entidades en reportes; 335 coinciden con perfiles sintéticos y 132 no (71,73% de cobertura cruzada de entidades alertadas).
+- 627 pares entidad-corte; transacciones por entidad en reportes: mínimo 3, p50=5, p90=11, máximo=30. La selección por alerta sesga estas cantidades.
+- Monto: mínimo 9,48; p50=105,49; p90=380,20; p99=1.066,67; máximo=3.431,49.
+- Perfiles: `dias_activos` p50=38, p90=96, p99=109, máximo=109; 464 tienen ≥7, 358 ≥30, 94 ≥90 y 0 ≥180. Es un conteo de días, no evidencia de cobertura exacta de una ventana.
+- Reportes: 2.900 timestamps distintos dentro de 2.915 filas; fechas desde 22-nov 16:01:32 hasta 27-nov 15:54:42. Los reportes cubren cinco días.
+- Campos faltantes: `distancia` 1.181/2.915 (40,5%); `dispositivo_id` 1.914/2.915 (65,7%). El `tipo_dispositivo` aparece en las 2.915 filas, incluso en 1.914 sin ID de dispositivo; la relación difiere del generador actual y requiere revisar versión/procedencia antes de usarla.
+- Cardinalidad: 537 tarjetas, 158 dispositivos, 10 dominios de email, 5 productos, 4 redes, 2 tipos de tarjeta y 286 regiones. No hay MCC ni identificador de comercio.
+- Los 649 perfiles y 2.915 transacciones son sintéticos, generados con semilla fija. Sus estadísticas sirven para desarrollo y control técnico, no para conclusiones de fraude real.
+
+IEEE-CIS esperado por el repositorio: `train_transaction.csv` + `train_identity.csv`, preparados por `fraudguard.data_prep`, anclados al 2017-12-01 y separados por `history_cutoff_day=120`. El HistGradientBoosting usa 221 variables (206 numéricas, 15 categóricas) y `isFraud` como etiqueta de entrenamiento. `isFraud` no es feature. El detalle de demo no contiene esas 221 variables y la demo no incluye un modelo entrenado.
+
+2. IDENTIDAD Y ENLACE HISTÓRICO
+
+- `data_prep.py` forma un identificador aproximado de cliente a partir de `card1 + addr1 + (day - D1)` y hace HMAC-SHA256 usando `FRAUDGUARD_HASH_SALT`. El comentario del archivo dice SHA-256, pero la implementación es HMAC. La misma clave/formato debe mantenerse entre preparación y operación para enlazar.
+- `IngestaAgent` aplica HMAC-SHA256 a IDs de origen con la misma clave derivada. Procedencia explícita evita doble seudonimización; rotar la clave cambia los IDs enlazables y requiere procedimiento de migración/versión.
+- La demo usa un prefijo determinista de 16 caracteres hexadecimales SHA-256 y `demo_legacy_v0`, no HMAC. Es estable dentro de la demo, pero no da garantías de seudonimización operacional.
+- En los archivos sintéticos, 335 IDs de reporte enlazan con perfiles y 132 quedan sin perfil. No se imprimieron ni copiaron identificadores.
+
+3. ESTADO DEL ESQUEMA Y DEL HISTORIAL
+
+PostgreSQL tiene estas tablas y conteos agregados al momento de inspección: `ejecuciones` 10, `pasos_agente` 27, `casos` 144, `llamadas_llm` 7, `solicitudes_http_llm` 5, `decisiones_analista` 25 y `revisiones_analista` 2. No existe tabla de eventos ni de perfil conductual. La tabla `casos` almacena cliente seudónimo, categoría, flags HITL, score, métricas del caso, reglas y hallazgos; las decisiones humanas se guardan aparte.
+
+El esquema de auditoría no permite reconstruir secuencias históricas para calcular cuantiles o ventanas. Las tablas actuales son auditoría por corte, no un event store.
+
+4. CAPACIDADES YA IMPLEMENTADAS
+
+- Perfiles agregados de toda la base histórica: días activos, media/std de frecuencia, total tx, media/std/máximo de monto y última fecha.
+- R04: z-score de frecuencia del corte frente a media/std diaria histórica; R05: z-score y ratio del monto máximo frente al perfil agregado.
+- R07: historial insuficiente (<2 días activos). Esta ausencia no equivale a fraude y escala bajo las políticas existentes.
+- R08: varias tarjetas en el mismo corte; R09: participación de producto riesgoso; R10: ráfaga de ≥3 tx en diez minutos.
+- R11/R12: umbrales del score del modelo supervisado (o, en demo, de score precalculado). Esos scores no son score Fraud DNA.
+- Ingesta segmenta por monto/producto/volumen y el Auditor calcula conteos, sumas, máximos, ratios, z-scores, cardinalidades, share de producto y score de modelo.
+- Las ventanas 09:00/12:00/16:00 son de procesamiento de cortes. No existen ventanas móviles conductuales 7/30/90/180.
+
+5. VENTANAS Y VARIABLES
+
+Con la demo materializada no se puede construir ninguna ventana de perfil 7/30/90/180 de forma válida: el perfil es una fila agregada y los reportes son cinco días incompletos y seleccionados. Los conteos `dias_activos` no indican qué días ocurrieron.
+
+Si el IEEE-CIS esperado se incorpora en el futuro, event-time y variables suficientes permitirían derivar 7/30/90 días para observaciones con historial previo adecuado. La partición histórica actual solo cubre `day < 120`; 180 días no cabe en esa ventana histórica. No se afirma cobertura real ni se modifican los cortes/umbrales en esta fase.
+
+Disponibilidad conceptual:
+
+- Monto, frecuencia, velocidad e intervalos: requieren transacciones completas y timestamps; solo monto/timestamp de casos alertados está en la demo.
+- Hora/día y categorías: `fecha_hora` y `producto` existen en la demo, pero solo hay cinco días sesgados; no hay comercio/MCC.
+- Tarjeta, red, región, distancia, email domain y tipo de dispositivo aparecen en reportes, pero no se guardan como perfiles históricos por entidad. Dispositivo ID es muy faltante.
+- Estabilidad y cambio reciente: los agregados `ultima_fecha` y `dias_activos` son insuficientes para curvas o cambios por ventana.
+- `C/D/V/M`, `R_emaildomain`, variables de tarjeta completas y otras features del modelo: esperadas en IEEE-CIS, no presentes en demo. Solo pueden derivarse si el raw autorizado está disponible; no inferirlas de los scores.
+
+6. DISEÑO RECOMENDADO
+
+El diseño detallado está en `informes/fraud_dna_design.md`; el catálogo de variables está en `informes/fraud_dna_feature_catalog.csv`.
+
+MVP: perfil por entidad HMAC con `as_of`, estado NEW/INSUFFICIENT/ACTIVE/STALE, número de observaciones, antigüedad/cobertura y estadísticos robustos por ventana. Empezar con mediana/MAD e IQR como escala alternativa, robust-z por monto/frecuencia y señales simples de novedad/mix. No crear score compuesto ni tratar anomalía como probabilidad.
+
+Integrar desde el Auditor en modo sombra mediante contrato Pydantic paralelo. Mantener R01-R12, pesos, umbrales, clasificación y HITL intactos. No pasar las señales DNA al prompt del Clasificador. Publicar evidencia por catálogo allowlisted y referencias de caso validadas; el LLM futuro solo selecciona evidencia, la narrativa sigue determinista.
+
+Persistencia propuesta en PostgreSQL existente: eventos mínimos seudónimos con retención acordada y snapshots inmutables versionados por perfil, features, origen y clave HMAC. Registrar métricas agregadas en MLflow. Airflow puede invocar refresco vía API autenticada; no agregar infraestructura para MVP.
+
+7. MÉTODOS Y EVALUACIÓN
+
+- MVP: mediana/MAD, IQR y robust-z por variable. EWMA después de validar secuencia y deriva. Isolation Forest, distancias multivariadas y clustering quedan como candidatos posteriores por costo de interpretación, necesidad de muestra completa y variables mixtas.
+- Perfiles solo con información anterior al evento evaluado. Split temporal, test explícito que altera futuro sin afectar perfiles pasados y ninguna etiqueta/decisión humana como feature.
+- Comparar en shadow mode contra Auditor actual con mismas entradas. Si hay labels reales autorizados: precision-recall, recall/precision a capacidad fija de revisión, alertas adicionales y cortes por estado del perfil. Sin labels: cobertura, estabilidad de ranking, pruebas sintéticas deterministas y revisión humana; no declarar poder predictivo.
+- Los casos sintéticos de actividad normal, pico legítimo, cambios y ráfagas prueban matemática/leakage, no rendimiento real de detección.
+
+8. PLAN PRIORIZADO PARA F12-B
+
+| Prioridad | Trabajo | Valor | Complejidad | Disponibilidad actual |
+|---|---|---|---|---|
+| P0 | Acordar fuente completa de eventos, licencia, contrato temporal, cobertura y procedencia HMAC; bloquear perfiles si solo hay alertas. | Crítico | Media | IEEE ausente; demo incompleta |
+| P0 | Crear fixtures sintéticos longitudinales con patrones y timestamps conocidos, sin presentarlos como prueba predictiva. | Alto | Baja-media | El generador existe, pero no persiste historia completa |
+| P1 | Implementar constructor causal/as-of, estado de perfil, ventanas disponibles, mediana/MAD/IQR y pruebas anti-leakage. | Alto | Media | Puede desarrollarse con fixtures; datos reales aún no disponibles |
+| P1 | Persistir snapshots inmutables y versionados en PostgreSQL; definir migración HMAC/retención. | Alto | Media-alta | PostgreSQL ya existe; no hay tabla DNA |
+| P1 | Integrar evidencia en Auditor shadow y catálogo guardrailed sin modificar score/decisión; métricas agregadas MLflow. | Alto | Media | Contratos de agentes, audit y MLflow disponibles |
+| P2 | Backtest temporal frente a R01-R12 y score supervisado con IEEE real autorizado; validación de perfiles nuevos/insuficientes. | Crítico antes de promover | Alta | Bloqueado por falta del dataset real local |
+| P3 | EWMA, Isolation Forest, distancias/clustering o grafos. | Exploratorio | Alta | No justificado por los datos actuales |
+
+9. ESTADO OPERATIVO Y RESTRICCIONES
+
+- Rama `dev`; LLM permanece apagado.
+- `fraudguard_cortes` y `fraudguard_monitoreo_diario` siguen pausados.
+- No se descargaron datos, no hubo inferencias, conexiones externas, escrituras a PostgreSQL ni cambios en datasets.
+- No se implementó Fraud DNA, grafo, MCP ni RAG; no se cambiaron reglas, umbrales o registros históricos.
+- Los informes en `informes/` están excluidos por `.gitignore`. Sin commits ni push.

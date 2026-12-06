@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from types import SimpleNamespace
 
 import pandas as pd
@@ -11,7 +12,7 @@ import pytest
 from fraudguard import config
 from fraudguard.agents import ClasificadorAgent, SintetizadorAgent
 from fraudguard.llm import LLMClient
-from fraudguard.schemas import LoteDictamenesLLM, ResumenLLM, SintetizadorInput
+from fraudguard.schemas import EvidenciaSeleccionada, LoteDictamenesLLM, ResumenLLM, SintetizadorInput
 
 from test_pipeline import CLI_BLOQ, CLI_NUEVO, _csv, _tx, audit, listas, perfiles, run_all  # noqa: F401
 
@@ -25,19 +26,22 @@ class FakeLLM:
         self.responder = responder
         self.llamadas = []
 
-    def parse(self, agente, system, user, schema, max_tokens=16000):
+    def parse(self, agente, system, user, schema, max_tokens=16000, validador=None):
         self.llamadas.append({"agente": agente, "user": user, "schema": schema})
         return self.responder(user, schema)
 
 
 def _ids_en_prompt(user: str) -> list[str]:
-    return [c["cliente_id"] for c in json.loads(user[user.index("["):])]
+    return [c["caso_ref"] for c in json.loads(user[user.index("["):])]
 
 
 def _lote(user, categoria, confianza, reglas=("R01",)):
+    cases = json.loads(user[user.index("["):])
+    references = {c["caso_ref"]: [e["evidencia_ref"] for e in c["evidencia"]] for c in cases}
     return LoteDictamenesLLM(dictamenes=[
-        {"cliente_id": cid, "categoria": categoria, "confianza": confianza,
-         "justificacion": "Dictamen simulado.", "reglas_citadas": list(reglas)}
+        {"caso_ref": cid, "categoria": categoria, "confianza": confianza,
+         "reglas_citadas": [r for r in reglas if r in {ref.split("-")[-1] for ref in references[cid]}],
+         "evidencia_refs": references[cid]}
         for cid in _ids_en_prompt(user)])
 
 
@@ -52,8 +56,9 @@ def test_llm_solo_recibe_zona_gris(audit, perfiles, listas):
     llm = FakeLLM(lambda u, s: _lote(u, config.CAT_SEGUIMIENTO, 0.9, reglas=()))
     aud, cla, d = _clasificar(audit, perfiles, listas, llm)
     enviados = {cid for ll in llm.llamadas for cid in _ids_en_prompt(ll["user"])}
-    assert CLI_NUEVO in enviados                      # sin historial -> zona gris
-    assert all(d[cid].fuente == "reglas" for cid in set(d) - enviados)
+    assert "caso-0001" in enviados                    # referencia local opaca para el caso gris
+    assert CLI_NUEVO not in llm.llamadas[0]["user"]   # no expone el identificador persistente
+    assert all(d[cid].fuente == "reglas" for cid in set(d) - {CLI_NUEVO})
     assert all(ll["schema"] is LoteDictamenesLLM for ll in llm.llamadas)
 
 
@@ -93,10 +98,7 @@ def test_resumen_de_sugerencias_en_evaluacion():
 
 def test_llm_fraude_confiable_se_acepta(audit, perfiles, listas):
     def responder(user, schema):
-        return LoteDictamenesLLM(dictamenes=[
-            {"cliente_id": cid, "categoria": config.CAT_FRAUDE, "confianza": 0.95,
-             "justificacion": "Monto alto sin historial.", "reglas_citadas": []}
-            for cid in _ids_en_prompt(user)])
+        return _lote(user, config.CAT_FRAUDE, 0.95, reglas=())
     _, _, d = _clasificar(audit, perfiles, listas, FakeLLM(responder))
     assert d[CLI_NUEVO].categoria == config.CAT_FRAUDE
     assert d[CLI_NUEVO].fuente == "llm" and d[CLI_NUEVO].escalado_humano
@@ -111,7 +113,7 @@ def test_llm_falla_escala_al_analista(audit, perfiles, listas):
 def test_llm_omite_un_caso_escala_al_analista(audit, perfiles, listas):
     def responder(user, schema):
         lote = _lote(user, config.CAT_FRAUDE, 0.95, reglas=())
-        lote.dictamenes = [x for x in lote.dictamenes if x.cliente_id != CLI_NUEVO]
+        lote.dictamenes = [x for x in lote.dictamenes if x.caso_ref != "caso-0001"]
         return lote
     _, _, d = _clasificar(audit, perfiles, listas, FakeLLM(responder))
     assert d[CLI_NUEVO].categoria == config.CAT_SEGUIMIENTO and d[CLI_NUEVO].fuente == "politica_hitl"
@@ -152,15 +154,26 @@ def _sintetizar(audit, perfiles, listas, resumen):
     return SintetizadorAgent(audit, "t", llm=llm).run(SintetizadorInput(auditoria=aud, clasificacion=cla))
 
 
+def _selecciona_evidencia(user, *_args):
+    catalog = json.loads(user[user.index("["):])
+    by_case = {}
+    for item in catalog:
+        by_case.setdefault(item["caso_ref"], []).append(item["evidencia_ref"])
+    return ResumenLLM(selecciones=[{"caso_ref": case, "evidencia_refs": refs}
+                                   for case, refs in by_case.items()])
+
+
 def test_sintetizador_usa_resumen_llm_valido(audit, perfiles, listas):
-    r = ResumenLLM(resumen=f"El cliente {CLI_BLOQ} está en lista de bloqueo.",
-                   puntos_clave=["Cliente en lista de bloqueo"], recomendacion="Revisar hoy.")
-    inf = _sintetizar(audit, perfiles, listas, r)
-    assert inf.resumen_fuente == "llm" and "Revisar hoy." in inf.markdown
+    _, aud, cla, _ = run_all(audit, perfiles, listas)
+    llm = FakeLLM(_selecciona_evidencia)
+    inf = SintetizadorAgent(audit, "t", llm=llm).run(SintetizadorInput(auditoria=aud, clasificacion=cla))
+    assert inf.resumen_fuente == "llm" and "texto renderizado por plantilla determinista" in inf.markdown
+    assert "Evidencia seleccionada y renderizada por plantilla" in inf.resumen
 
 
 def test_sintetizador_descarta_ids_inventados(audit, perfiles, listas):
-    r = ResumenLLM(resumen=f"El cliente {'f' * 16} es sospechoso.", puntos_clave=[], recomendacion="x")
+    r = ResumenLLM.model_construct(selecciones=[EvidenciaSeleccionada(
+        caso_ref="caso-9999", evidencia_refs=["EV-C9999-R01"])])
     inf = _sintetizar(audit, perfiles, listas, r)
     assert inf.resumen_fuente == "plantilla"
 
@@ -202,7 +215,8 @@ def sin_espera(monkeypatch):
     monkeypatch.setattr("fraudguard.llm.time.sleep", lambda s: None)
 
 
-RESUMEN = ResumenLLM(resumen="r", puntos_clave=[], recomendacion="x")
+RESUMEN = ResumenLLM(selecciones=[EvidenciaSeleccionada(caso_ref="caso-0001",
+                                                        evidencia_refs=["EV-C0001-METRICAS"])])
 
 
 def test_cliente_devuelve_salida_y_registra_tokens_y_costo(audit):
@@ -211,6 +225,111 @@ def test_cliente_devuelve_salida_y_registra_tokens_y_costo(audit):
     assert llamadas[0][1] == [("system", "sys"), ("human", "user")]
     fila = audit.table("llamadas_llm").iloc[-1]
     assert fila["input_tokens"] == 100 and fila["costo_usd"] == 0.001 and fila["modelo"] == "principal/modelo"
+
+
+def test_uso_extrae_modelo_proveedor_y_tokens_de_razonamiento():
+    from fraudguard.llm import _uso
+
+    raw = SimpleNamespace(
+        id="gen-synthetic-request",
+        usage_metadata={"input_tokens": 33, "output_tokens": 9,
+                        "output_token_details": {"reasoning": 4}},
+        response_metadata={"model_name": "upstage/solar-mini-4-5", "provider": "Upstage",
+                           "token_usage": {"cost": 0.00001}},
+    )
+    result = _uso(raw)
+    assert result["input_tokens"] == 33 and result["output_tokens"] == 9
+    assert result["reasoning_tokens"] == 4 and result["cost"] == 0.00001
+    assert result["provider"] == "Upstage" and result["model_used"] == "upstage/solar-mini-4-5"
+    assert result["request_id"] == "gen-synthetic-request"
+
+
+def test_respuesta_con_evidencia_invalida_se_registra_y_falla_cerrado(audit):
+    response = ResumenLLM(selecciones=[{"caso_ref": "caso-0001",
+                                       "evidencia_refs": ["EV-C0001-METRICAS"]}])
+
+    def factory(_model, _schema, _max_tokens):
+        return _Cadena([{"raw": SimpleNamespace(usage_metadata={"input_tokens": 8, "output_tokens": 3},
+                                                  response_metadata={}),
+                         "parsed": response}], [], "model")
+
+    client = LLMClient(audit, "evidence-run", enabled=True, modelo_respaldo="", fabrica=factory)
+    result = client.parse("synthetic", "system", "payload", ResumenLLM,
+                          validador=lambda _response: False)
+    row = audit.table("llamadas_llm", "evidence-run").iloc[-1]
+    assert result is None
+    assert row["validez_estructural"] and not row["validez_evidencia"]
+    assert row["stop_reason"] == "evidence_invalid"
+
+
+def test_fabrica_openrouter_requires_parameters_privacy_and_transport_budget(monkeypatch, tmp_path):
+    import langchain_openrouter
+    from fraudguard.llm import fabrica_openrouter
+    from fraudguard.audit import AuditLog
+    from fraudguard.transport import HttpRequestBudget, BudgetedSyncTransport, invocation_scope, make_invocation
+    import openrouter
+
+    seen = {}
+
+    class FakeChat:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+            self.client = openrouter.OpenRouter(api_key="sk-local-test-only")
+            seen["client"] = self.client
+
+        def with_structured_output(self, schema, **kwargs):
+            seen["schema"] = schema
+            seen["structured_output"] = kwargs
+            return object()
+
+    monkeypatch.setattr(langchain_openrouter, "ChatOpenRouter", FakeChat)
+    budget = HttpRequestBudget(1, time.monotonic() + 10)
+    invocation = make_invocation(budget, AuditLog(tmp_path / "factory.sqlite"), "run", "invoke", "A4", "model")
+    with invocation_scope(invocation):
+        fabrica_openrouter("upstage/solar-mini-4-5", ResumenLLM, 256)
+    assert seen["openrouter_provider"]["require_parameters"] is True
+    assert seen["openrouter_provider"]["allow_fallbacks"] is False
+    assert seen["openrouter_provider"]["zdr"] is True
+    assert seen["openrouter_provider"]["data_collection"] == "deny"
+    assert seen["default_headers"]["X-OpenRouter-Metadata"] == "enabled"
+    assert seen["structured_output"]["method"] == "json_schema"
+    assert seen["request_timeout"] == int(config.LLM_TIMEOUT_S * 1000)
+    assert seen["client"].sdk_configuration.retry_config.strategy == "none"
+    assert seen["client"].sdk_configuration.client.follow_redirects is False
+    assert isinstance(seen["client"].sdk_configuration.client._transport, BudgetedSyncTransport)
+    assert seen["client"].sdk_configuration.client._transport.inner._pool._retries == 0
+    assert seen["client"].sdk_configuration.async_client.follow_redirects is False
+    assert seen["client"].sdk_configuration.async_client._transport.inner._pool._retries == 0
+
+
+def test_deepseek_reasoning_low_is_supported_and_forwarded_without_call(monkeypatch):
+    from langchain_openrouter import ChatOpenRouter
+
+    model_name = "deepseek/deepseek-v4.1-flash-1017"
+    monkeypatch.setattr(config, "LLM_MODEL", model_name)
+    monkeypatch.setattr(config, "LLM_REASONING_EFFORT", "low")
+    reasoning = config.reasoning_params(model_name)
+    assert "reasoning" in ChatOpenRouter.model_fields
+    assert reasoning == {"effort": "low"}
+    model = ChatOpenRouter(model=model_name, openrouter_api_key="sk-local-test-only",
+                           reasoning=reasoning, max_tokens=1200, max_retries=0)
+    assert model._default_params["reasoning"] == {"effort": "low"}
+    assert model._default_params["max_tokens"] == 1200
+    assert config.reasoning_params("z-ai/glm-5.3-flash") is None
+
+
+def test_deepseek_reasoning_medium_is_supported_and_forwarded_without_call(monkeypatch):
+    from langchain_openrouter import ChatOpenRouter
+
+    model_name = "deepseek/deepseek-v4.1-flash-1017"
+    monkeypatch.setattr(config, "LLM_MODEL", model_name)
+    monkeypatch.setattr(config, "LLM_REASONING_EFFORT", "medium")
+    reasoning = config.reasoning_params(model_name)
+    assert reasoning == {"effort": "medium"}
+    model = ChatOpenRouter(model=model_name, openrouter_api_key="sk-local-test-only",
+                           reasoning=reasoning, max_tokens=2000, max_retries=0)
+    assert model._default_params["reasoning"] == {"effort": "medium"}
+    assert model._default_params["max_tokens"] == 2000
 
 
 def test_cliente_reintenta_y_luego_usa_respaldo(audit, sin_espera, monkeypatch):

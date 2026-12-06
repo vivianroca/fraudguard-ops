@@ -28,11 +28,16 @@ from airflow.exceptions import AirflowSkipException
 from airflow.sdk import Param, dag, get_current_context, task
 
 API = os.getenv("FRAUDGUARD_API_URL", "http://api:8000")
+API_TOKEN = os.getenv("FRAUDGUARD_API_TOKEN_AIRFLOW", "")
 log = logging.getLogger(__name__)
 
 
 def _llamar(metodo: str, ruta: str, timeout: float = 30):
     req = urllib.request.Request(f"{API}{ruta}", method=metodo)
+    if ruta != "/health":
+        if not API_TOKEN:
+            raise RuntimeError("FRAUDGUARD_API_TOKEN_AIRFLOW no está configurado")
+        req.add_header("Authorization", f"Bearer {API_TOKEN}")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"null")
