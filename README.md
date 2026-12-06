@@ -78,7 +78,7 @@ no existe.
 ### Datos
 
 - **Sin datos de Kaggle:** la API usa la demo sintética versionada en `demo/data/` (15 cortes ficticios,
-  perfiles y scores precalculados). Sirve para reproducir el flujo con etiquetas y entidades sintéticas;
+  perfiles y scores precalculados). Sirve para reproducir el flujo con casos y entidades sintéticas;
   sus resultados no demuestran rendimiento predictivo en datos reales.
 - **Con IEEE-CIS (Kaggle):** descargar `train_transaction.csv.zip` y `train_identity.csv.zip` de
   https://www.kaggle.com/competitions/ieee-fraud-detection/data y preparar los datos:
