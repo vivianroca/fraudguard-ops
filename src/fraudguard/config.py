@@ -106,6 +106,86 @@ ALIAS_CAMPEON = "campeon"
 # Clave local para seudonimización HMAC. En producción debe configurarse antes de preparar datos.
 HASH_SALT = os.getenv("FRAUDGUARD_HASH_SALT", "")
 
+# Fraud DNA is an optional shadow analysis. It is deliberately independent of fraud rules/HITL and
+# remains off unless a complete, explicitly-provenanced event stream is configured.
+DNA_ENABLED = os.getenv("FRAUDGUARD_DNA_ENABLED", "off").strip().lower() in {"1", "true", "on", "yes"}
+DNA_EVENTS_PATH = os.getenv("FRAUDGUARD_DNA_EVENTS_PATH", "").strip()
+DNA_MANIFEST_PATH = os.getenv("FRAUDGUARD_DNA_MANIFEST_PATH", "").strip()
+DNA_INPUT_TIMEZONE = os.getenv("FRAUDGUARD_DNA_INPUT_TIMEZONE", "America/Guatemala").strip()
+DNA_MIN_OBSERVATIONS = int(os.getenv("FRAUDGUARD_DNA_MIN_OBSERVATIONS", "20"))
+DNA_MIN_HISTORY_DAYS = int(os.getenv("FRAUDGUARD_DNA_MIN_HISTORY_DAYS", "30"))
+DNA_STALE_AFTER_DAYS = int(os.getenv("FRAUDGUARD_DNA_STALE_AFTER_DAYS", "30"))
+DNA_WINDOW_MIN_OBSERVATIONS = int(os.getenv("FRAUDGUARD_DNA_WINDOW_MIN_OBSERVATIONS", "5"))
+DNA_MIN_SOURCE_COVERAGE_DAYS = int(os.getenv("FRAUDGUARD_DNA_MIN_SOURCE_COVERAGE_DAYS", "120"))
+if min(DNA_MIN_OBSERVATIONS, DNA_MIN_HISTORY_DAYS, DNA_STALE_AFTER_DAYS,
+       DNA_WINDOW_MIN_OBSERVATIONS, DNA_MIN_SOURCE_COVERAGE_DAYS) < 1:
+    raise ValueError("Los límites técnicos FRAUDGUARD_DNA_* deben ser positivos")
+
+# Fraud Network remains an optional experiment and never participates in operational decisions.
+NETWORK_ENABLED = os.getenv("FRAUDGUARD_NETWORK_ENABLED", "off").strip().lower() in {"1", "true", "on", "yes"}
+NETWORK_MAX_NODES = int(os.getenv("FRAUDGUARD_NETWORK_MAX_NODES", "1000"))
+NETWORK_MAX_EDGES = int(os.getenv("FRAUDGUARD_NETWORK_MAX_EDGES", "3000"))
+NETWORK_MAX_DEPTH = int(os.getenv("FRAUDGUARD_NETWORK_MAX_DEPTH", "2"))
+NETWORK_MAX_RUNTIME_SECONDS = float(os.getenv("FRAUDGUARD_NETWORK_MAX_RUNTIME_SECONDS", "2"))
+NETWORK_MAX_RESPONSE_BYTES = int(os.getenv("FRAUDGUARD_NETWORK_MAX_RESPONSE_BYTES", "1048576"))
+if min(NETWORK_MAX_NODES, NETWORK_MAX_EDGES, NETWORK_MAX_DEPTH, NETWORK_MAX_RESPONSE_BYTES) < 1 \
+        or NETWORK_MAX_RUNTIME_SECONDS <= 0 or NETWORK_MAX_DEPTH > 2:
+    raise ValueError("Los límites FRAUDGUARD_NETWORK_* deben ser positivos y depth no puede exceder 2")
+
+# Investigator is an independent MCP/LLM experiment; it never reuses operational model settings.
+INVESTIGATOR_ENABLED = os.getenv("FRAUDGUARD_INVESTIGATOR_ENABLED", "off").strip().lower() in {
+    "1", "true", "on", "yes"}
+INVESTIGATOR_MODEL = os.getenv("FRAUDGUARD_INVESTIGATOR_MODEL", "deepseek/deepseek-v4.1-flash-1017").strip()
+INVESTIGATOR_MAX_LOGICAL_CALLS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_LOGICAL_CALLS", "15"))
+INVESTIGATOR_MAX_HTTP_REQUESTS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_HTTP_REQUESTS", "15"))
+INVESTIGATOR_MAX_TOOL_CALLS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_TOOL_CALLS", "12"))
+INVESTIGATOR_MAX_ITERATIONS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_ITERATIONS", "15"))
+INVESTIGATOR_MAX_CONCURRENCY = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_CONCURRENCY", "1"))
+INVESTIGATOR_MAX_RETRIES = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_RETRIES", "0"))
+INVESTIGATOR_DEADLINE_SECONDS = float(os.getenv("FRAUDGUARD_INVESTIGATOR_DEADLINE_SECONDS", "180"))
+INVESTIGATOR_MAX_OUTPUT_TOKENS = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_OUTPUT_TOKENS", "8000"))
+INVESTIGATOR_MAX_INPUT_BYTES_UTF8 = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_INPUT_BYTES_UTF8", "64000"))
+INVESTIGATOR_MAX_RESULT_BYTES = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_RESULT_BYTES", "8192"))
+INVESTIGATOR_MAX_COMPARE_CASES = int(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_COMPARE_CASES", "20"))
+INVESTIGATOR_MAX_COST_USD = float(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_COST_USD", "0.25"))
+INVESTIGATOR_SESSION_ID = os.getenv("FRAUDGUARD_INVESTIGATOR_SESSION_ID", "default").strip()[:80]
+INVESTIGATOR_SESSION_BUDGET_USD = float(os.getenv("FRAUDGUARD_INVESTIGATOR_SESSION_BUDGET_USD", "2.00"))
+INVESTIGATOR_MAX_COST_PER_RUN_USD = float(os.getenv("FRAUDGUARD_INVESTIGATOR_MAX_COST_PER_RUN_USD", "0.25"))
+if (min(INVESTIGATOR_MAX_LOGICAL_CALLS, INVESTIGATOR_MAX_HTTP_REQUESTS,
+        INVESTIGATOR_MAX_TOOL_CALLS, INVESTIGATOR_MAX_ITERATIONS,
+        INVESTIGATOR_MAX_CONCURRENCY, INVESTIGATOR_MAX_OUTPUT_TOKENS,
+        INVESTIGATOR_MAX_INPUT_BYTES_UTF8, INVESTIGATOR_MAX_RESULT_BYTES) < 1
+        or INVESTIGATOR_MAX_LOGICAL_CALLS > 15 or INVESTIGATOR_MAX_HTTP_REQUESTS > 15
+        or INVESTIGATOR_MAX_TOOL_CALLS > 12 or INVESTIGATOR_MAX_ITERATIONS > 15
+        or not 2 <= INVESTIGATOR_MAX_COMPARE_CASES <= 20
+        or INVESTIGATOR_MAX_CONCURRENCY != 1 or INVESTIGATOR_MAX_RETRIES != 0
+        or INVESTIGATOR_DEADLINE_SECONDS <= 0 or INVESTIGATOR_MAX_COST_USD <= 0
+        or INVESTIGATOR_MAX_COST_PER_RUN_USD > 0.25 or INVESTIGATOR_SESSION_BUDGET_USD > 2.00
+        or INVESTIGATOR_SESSION_BUDGET_USD <= 0 or INVESTIGATOR_MAX_COST_PER_RUN_USD <= 0
+        or not INVESTIGATOR_SESSION_ID):
+    raise ValueError("Límites de Investigator fuera del máximo experimental permitido")
+
+# Fraud Memory is read-only document retrieval; never participates in operational decisions.
+RAG_ENABLED = os.getenv("FRAUDGUARD_RAG_ENABLED", "off").strip().lower() in {"1", "true", "on", "yes"}
+RAG_DATABASE_URL = os.getenv("FRAUDGUARD_RAG_DATABASE_URL", "").strip()
+RAG_EMBEDDING_MODEL = os.getenv("FRAUDGUARD_RAG_EMBEDDING_MODEL", "intfloat/multilingual-e5-small").strip()
+RAG_STRATEGY = os.getenv("FRAUDGUARD_RAG_STRATEGY", "lexical").strip().lower()
+RAG_MODEL_CACHE = os.getenv("FRAUDGUARD_RAG_MODEL_CACHE", "").strip()
+RAG_TOP_K = int(os.getenv("FRAUDGUARD_RAG_TOP_K", "5"))
+RAG_MAX_RESULTS = int(os.getenv("FRAUDGUARD_RAG_MAX_RESULTS", "5"))
+RAG_MIN_SEMANTIC_SCORE = float(os.getenv("FRAUDGUARD_RAG_MIN_SEMANTIC_SCORE", "0.42"))
+RAG_MIN_LEXICAL_SCORE = float(os.getenv("FRAUDGUARD_RAG_MIN_LEXICAL_SCORE", "0.20"))
+RAG_MAX_RESPONSE_BYTES = int(os.getenv("FRAUDGUARD_RAG_MAX_RESPONSE_BYTES", "8192"))
+RAG_ALLOWED_SOURCES = tuple(item.strip() for item in
+    os.getenv("FRAUDGUARD_RAG_ALLOWED_SOURCES", "config/rules.json,knowledge/fraud_memory").split(",")
+    if item.strip())
+if (RAG_STRATEGY not in {"lexical", "hybrid"}
+        or not 1 <= RAG_TOP_K <= 8 or not 1 <= RAG_MAX_RESULTS <= 8
+        or RAG_MIN_SEMANTIC_SCORE < 0 or RAG_MIN_SEMANTIC_SCORE > 1
+        or RAG_MIN_LEXICAL_SCORE < 0 or RAG_MIN_LEXICAL_SCORE > 1
+        or RAG_MAX_RESPONSE_BYTES < 1024):
+    raise ValueError("Límites FRAUDGUARD_RAG_* inválidos")
+
 CORTES = ("09:00", "12:00", "16:00")
 
 CATEGORIAS = (

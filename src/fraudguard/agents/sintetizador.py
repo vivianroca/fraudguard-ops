@@ -34,6 +34,15 @@ class SintetizadorAgent(BaseAgent[SintetizadorInput, InformeEjecutivo]):
         super().__init__(audit, run_id)
         self.llm = llm
 
+    def _loggable_input(self, data: SintetizadorInput):
+        return {
+            "id_alerta": data.auditoria.id_alerta,
+            "corte": data.auditoria.corte,
+            "n_casos": len(data.auditoria.casos),
+            "dictamenes": len(data.clasificacion.dictamenes),
+            "fraud_dna_included": False,
+        }
+
     def _run(self, data: SintetizadorInput) -> InformeEjecutivo:
         aud, cla = data.auditoria, data.clasificacion
         casos = {c.cliente_id: c for c in aud.casos}

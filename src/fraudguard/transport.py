@@ -7,6 +7,7 @@ antes de tocar el transporte subyacente. No registra URL, headers ni cuerpos.
 from __future__ import annotations
 
 import contextvars
+import json
 import logging
 import threading
 import time
@@ -97,6 +98,10 @@ class HttpRequestBudget:
     def remaining(self) -> float:
         return max(0.0, self.deadline - time.monotonic())
 
+    def cancellation_reason(self) -> str | None:
+        with self._lock:
+            return self._reason if self._cancelled.is_set() else None
+
     def snapshot(self) -> dict[str, int | bool | str | None]:
         with self._lock:
             return {"http_requests": self._requests, "reserved_requests": self._reserved,
@@ -139,9 +144,46 @@ class invocation_scope:
 
 
 class _BudgetedTransportMixin:
-    def __init__(self, inner, budget: HttpRequestBudget):
+    def __init__(self, inner, budget: HttpRequestBudget, required_provider: dict | None = None,
+                 required_max_bytes: int | None = None):
         self.inner = inner
         self.budget = budget
+        self.required_provider = required_provider
+        self.required_max_bytes = required_max_bytes
+
+    def _enforce_provider(self, request: httpx.Request) -> None:
+        """Enforce routing/privacy preferences in the serialized HTTP body.
+
+        Some LangChain/SDK combinations omit the `provider` parameter while binding
+        tools. Enforce it at the last application-controlled boundary and fail closed
+        for malformed or conflicting request bodies.
+        """
+        if self.required_provider is None:
+            return
+        if (request.url.host != "openrouter.ai"
+                or request.url.path.rstrip("/").endswith("/chat/completions") is False):
+            raise RequestBudgetExceeded("unexpected_llm_endpoint")
+        try:
+            payload = json.loads(request.read())
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise RequestBudgetExceeded("invalid_llm_request_json") from exc
+        if not isinstance(payload, dict):
+            raise RequestBudgetExceeded("invalid_llm_request_json")
+        configured = payload.get("provider")
+        if configured is not None and not isinstance(configured, dict):
+            raise RequestBudgetExceeded("invalid_provider_preferences")
+        configured = configured or {}
+        for key, value in self.required_provider.items():
+            if key in configured and configured[key] != value:
+                raise RequestBudgetExceeded("conflicting_provider_preferences")
+            configured[key] = value
+        payload["provider"] = configured
+        body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        if self.required_max_bytes is not None and len(body) > self.required_max_bytes:
+            raise RequestBudgetExceeded("input_byte_budget_exhausted")
+        request.stream = httpx.ByteStream(body)
+        request._content = body
+        request.headers["content-length"] = str(len(body))
 
     def _reserve(self) -> tuple[HttpInvocation, int, int, float]:
         invocation = active_invocation()
@@ -193,6 +235,7 @@ class BudgetedSyncTransport(_BudgetedTransportMixin, httpx.BaseTransport):
         invocation, _sequence, row_id, started = self._reserve()
         emitted = False
         try:
+            self._enforce_provider(request)
             self._bound_timeout(request, self.budget.remaining())
             self.budget.mark_emitted()
             try:
@@ -207,10 +250,12 @@ class BudgetedSyncTransport(_BudgetedTransportMixin, httpx.BaseTransport):
             raise
         self.budget.complete(response.status_code)
         self._finish(invocation, row_id, started, status=response.status_code)
-        if invocation.cancellation.is_set() or self.budget.remaining() <= 0:
+        cancel_reason = self.budget.cancellation_reason()
+        if invocation.cancellation.is_set() or cancel_reason or self.budget.remaining() <= 0:
             response.close()
-            raise RequestBudgetExceeded("invocation_cancelled" if invocation.cancellation.is_set()
-                                        else "global_deadline")
+            reason = cancel_reason or ("invocation_cancelled" if invocation.cancellation.is_set()
+                                       else "global_deadline")
+            raise RequestBudgetExceeded(reason)
         return response
 
     def close(self) -> None:
@@ -222,6 +267,7 @@ class BudgetedAsyncTransport(_BudgetedTransportMixin, httpx.AsyncBaseTransport):
         invocation, _sequence, row_id, started = self._reserve()
         emitted = False
         try:
+            self._enforce_provider(request)
             self._bound_timeout(request, self.budget.remaining())
             self.budget.mark_emitted()
             try:
@@ -236,10 +282,12 @@ class BudgetedAsyncTransport(_BudgetedTransportMixin, httpx.AsyncBaseTransport):
             raise
         self.budget.complete(response.status_code)
         self._finish(invocation, row_id, started, status=response.status_code)
-        if invocation.cancellation.is_set() or self.budget.remaining() <= 0:
+        cancel_reason = self.budget.cancellation_reason()
+        if invocation.cancellation.is_set() or cancel_reason or self.budget.remaining() <= 0:
             await response.aclose()
-            raise RequestBudgetExceeded("invocation_cancelled" if invocation.cancellation.is_set()
-                                        else "global_deadline")
+            reason = cancel_reason or ("invocation_cancelled" if invocation.cancellation.is_set()
+                                       else "global_deadline")
+            raise RequestBudgetExceeded(reason)
         return response
 
     async def aclose(self) -> None:
@@ -262,7 +310,8 @@ def _assert_transport_does_not_retry(inner) -> None:
 
 
 def install_hard_budget(router_client, budget: HttpRequestBudget, *, sync_transport=None,
-                        async_transport=None) -> None:
+                        async_transport=None, required_provider: dict | None = None,
+                        required_max_bytes: int | None = None) -> None:
     """Wrap both generated SDK clients and explicitly disable SDK/HTTP redirects/retries."""
     from openrouter.utils import BackoffStrategy, RetryConfig
 
@@ -280,11 +329,13 @@ def install_hard_budget(router_client, budget: HttpRequestBudget, *, sync_transp
             _assert_transport_does_not_retry(inner)
             if replacement is not None and isinstance(client, httpx.Client):
                 client._transport.close()
-            client._transport = wrapper_type(inner, budget)
+            client._transport = wrapper_type(inner, budget, required_provider=required_provider,
+                                              required_max_bytes=required_max_bytes)
             wrapped_mounts = {}
             for pattern, transport in client._mounts.items():
                 _assert_transport_does_not_retry(transport)
-                wrapped_mounts[pattern] = wrapper_type(transport, budget)
+                wrapped_mounts[pattern] = wrapper_type(transport, budget,
+                    required_provider=required_provider, required_max_bytes=required_max_bytes)
             client._mounts = wrapped_mounts
             client._fraudguard_budgeted = True
         client.follow_redirects = False

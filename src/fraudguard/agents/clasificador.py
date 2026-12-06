@@ -50,6 +50,10 @@ class ClasificadorAgent(BaseAgent[AuditorOutput, ClasificadorOutput]):
         super().__init__(audit, run_id)
         self.llm = llm
 
+    def _loggable_input(self, data: AuditorOutput):
+        # Experimental DNA/network outputs remain parallel and are absent from classifier logs/prompts.
+        return data.model_dump(exclude={"fraud_dna", "fraud_network"})
+
     def _run(self, data: AuditorOutput) -> ClasificadorOutput:
         cfg = config.rules()["clasificador"]
         self.use_tool("umbrales_riesgo")

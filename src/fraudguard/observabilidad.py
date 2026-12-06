@@ -112,7 +112,8 @@ def span(nombre: str, activo_: bool, **entradas):
     try:
         safe_inputs = {k: v for k, v in entradas.items()
                        if k in {"run_id", "origen", "n_casos", "n_transacciones", "latencia_ms",
-                                "agente", "modelo_solicitado", "intento"}
+                                "agente", "modelo_solicitado", "intento", "investigation_id",
+                                "herramienta", "case_ref"}
                        and isinstance(v, (str, int, float, bool, type(None)))}
         if safe_inputs:
             _seguro(lambda: s.set_inputs(safe_inputs))
@@ -127,7 +128,16 @@ def span(nombre: str, activo_: bool, **entradas):
 def salidas(s, **valores) -> None:
     if s is not None:
         safe = {k: v for k, v in valores.items()
-                if k in {"estado", "n_casos", "n_transacciones", "latencia_ms", "llm_habilitado"}
+                if k in {"estado", "n_casos", "n_transacciones", "latencia_ms", "llm_habilitado",
+                         "fraud_dna_status", "fraud_dna_events", "fraud_dna_entities",
+                         "fraud_dna_assessments", "fraud_dna_reason"}
+                | {"fraud_network_status", "fraud_network_events", "fraud_network_customers",
+                   "fraud_network_nodes", "fraud_network_edges", "fraud_network_reason",
+                   "fraud_memory_status", "fraud_memory_results", "fraud_memory_source_count",
+                   "investigator_status", "tool_calls", "http_requests", "logical_calls",
+                   "investigation_id", "tool_status", "evidence_ref_count", "input_tokens",
+                   "output_tokens", "reasoning_tokens", "cost_usd", "provider", "modelo_usado",
+                   "finish_reason"}
                 and isinstance(v, (str, int, float, bool, type(None)))}
         _seguro(lambda: s.set_outputs(safe))
 

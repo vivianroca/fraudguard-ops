@@ -81,7 +81,8 @@ class IngestaAgent(BaseAgent[IngestaInput, IngestaOutput]):
                     df.loc[valid, col] = df.loc[valid, col].map(_sha)
                     if valid.any():
                         pii.append(f"{col} (HMAC-SHA256)")
-        elif data.id_provenance not in ("hmac_sha256_v1", "sha256_legacy_v0", "demo_legacy_v0"):
+        elif data.id_provenance not in ("hmac_sha256_v1", "sha256_legacy_v0", "demo_legacy_v0",
+                                        "synthetic_sha256_v1"):
             raise AgentError("Procedencia de identificadores no permitida.")
         for c in OPTIONAL:
             if c not in df.columns:
@@ -99,7 +100,7 @@ class IngestaAgent(BaseAgent[IngestaInput, IngestaOutput]):
                                         monto_total=round(float(g["monto"].sum()), 2), transacciones=txs))
         casos.sort(key=lambda c: (-SEG_ORDER[c.segmento], -c.monto_total))
         return IngestaOutput(id_alerta=str(df["id_alerta"].iloc[0]), corte=corte, n_transacciones=len(df),
-                             pii_removida=pii, casos=casos)
+                             pii_removida=pii, casos=casos, id_provenance=data.id_provenance)
 
 
 def segmentar_tx(df: pd.DataFrame) -> pd.Series:

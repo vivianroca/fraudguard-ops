@@ -24,9 +24,13 @@ from sqlalchemy import func, select
 
 from fraudguard import __version__, config, observabilidad, risk_model
 from fraudguard.agents import AgentError
-from fraudguard.audit import AuditLog, casos, decisiones_analista, ejecuciones, now, revisiones_analista
+from fraudguard.audit import (AuditLog, casos, decisiones_analista, ejecuciones, llamadas_llm, now,
+                              pasos_agente, revisiones_analista, solicitudes_http_llm)
 from fraudguard.auth import Principal, allow
 from fraudguard.orchestrator import PersistenceError, run_pipeline
+from fraudguard.schemas import (FraudMemorySearchRequest, InvestigationCompareRequest, InvestigationRequest,
+                                InvestigationUnifiedRequest,
+                                InvestigationResponse)
 
 log = logging.getLogger("fraudguard.api")
 ARCHIVO_VALIDO = re.compile(r"^alerta_\d{8}_\d{4}\.csv$")
@@ -259,12 +263,17 @@ def detalle_alerta(run_id: str, solo_escalados: bool = False):
     filas = audit.query(select(ejecuciones).where(ejecuciones.c.run_id == run_id))
     if not filas:
         raise HTTPException(404, "Ejecución no encontrada")
-    q = select(casos).where(casos.c.run_id == run_id)
-    if solo_escalados:
-        q = q.where(casos.c.escalado_humano.is_(True))
-    lista = [_fila_caso(r) for r in audit.query(q)]
+    q = select(casos).where(casos.c.run_id == run_id).order_by(casos.c.id.asc())
+    filas_caso = audit.query(q)
     orden = {config.CAT_FRAUDE: 0, config.CAT_SEGUIMIENTO: 1, config.CAT_FP: 2}
-    lista.sort(key=lambda c: (orden[c["categoria"]], c["prioridad"] != "Alta", -(c["score_modelo"] or 0)))
+    filas_caso.sort(key=lambda c: (orden.get(c["categoria"], 99), c["prioridad"] != "Alta",
+                                  -(c["score_modelo"] or 0), c["id"]))
+    lista = []
+    for index, raw in enumerate(filas_caso, start=1):
+        row = _fila_caso(raw)
+        row["case_ref"] = f"CASE-{index:04d}"
+        if not solo_escalados or row["escalado_humano"]:
+            lista.append(row)
     return {**_fila_ejecucion(filas[0]), "casos": lista}
 
 
@@ -320,6 +329,251 @@ def registrar_revision(run_id: str, rev: Revision, user: Principal = Depends(all
                              decisiones)
     corr = sum(d["decision_analista"] != d["categoria_sistema"] for d in decisiones)
     return {"run_id": run_id, "casos": len(decisiones), "revisados_uno_a_uno": len(manual), "correcciones": corr}
+
+
+@app.post("/investigations", response_model=InvestigationResponse, tags=["investigación"],
+          dependencies=[Depends(allow("analista", "administrador"))])
+async def investigar(req: InvestigationRequest,
+                     user: Principal = Depends(allow("analista", "administrador"))):
+    """Consulta de solo lectura, aislada a un caso. Deshabilitada por defecto."""
+    if not config.INVESTIGATOR_ENABLED:
+        raise HTTPException(404, "Investigator no está habilitado")
+    from fraudguard.investigator_service import InvestigatorServiceError, investigate_case
+    try:
+        return await investigate_case(req, user)
+    except InvestigatorServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(422, "Consulta rechazada por validación de alcance") from exc
+
+
+@app.post("/investigations/compare", response_model=InvestigationResponse,
+          tags=["investigación"], dependencies=[Depends(allow("analista", "administrador"))])
+async def investigar_comparativo(req: InvestigationCompareRequest,
+                                 user: Principal = Depends(allow("analista", "administrador"))):
+    """Read-only comparison inside one completed run; aliases are re-resolved server-side."""
+    if not config.INVESTIGATOR_ENABLED:
+        raise HTTPException(404, "Investigator no está habilitado")
+    from fraudguard.investigator_service import InvestigatorServiceError, investigate_case
+    try:
+        return await investigate_case(req, user)
+    except InvestigatorServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(422, "Consulta rechazada por validación de alcance") from exc
+
+
+@app.post("/investigations/unified", response_model=InvestigationResponse,
+          tags=["investigación"], dependencies=[Depends(allow("analista", "administrador"))])
+async def investigar_unificado(req: InvestigationUnifiedRequest,
+                               user: Principal = Depends(allow("analista", "administrador"))):
+    """One read-only endpoint chooses single, selected-case, or complete-run scope server-side."""
+    if not config.INVESTIGATOR_ENABLED:
+        raise HTTPException(404, "Investigator no está habilitado")
+    from fraudguard.investigator_service import InvestigatorServiceError, investigate_case
+    try:
+        return await investigate_case(req, user)
+    except InvestigatorServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(422, "Consulta rechazada por validación de alcance") from exc
+
+
+@app.get("/investigations/availability", tags=["investigación"],
+         dependencies=[Depends(allow("analista", "administrador"))])
+def disponibilidad_investigacion(run_id: str = Query(min_length=12, max_length=32,
+        pattern=r"^[a-f0-9]{12,32}$"), case_ref: str = Query(min_length=9, max_length=9,
+        pattern=r"^CASE-\d{4}$"), user: Principal = Depends(allow("analista", "administrador"))):
+    """Only authenticated, run-scoped source availability and safe question suggestions."""
+    from fraudguard.investigator_service import InvestigatorServiceError, case_availability
+    try:
+        return case_availability(run_id, case_ref, user)
+    except InvestigatorServiceError as exc:
+        raise HTTPException(exc.status_code, "Ejecución o alias de caso no disponible") from exc
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(404, "Ejecución o alias de caso no disponible") from exc
+
+
+@app.get("/investigations/budget", tags=["investigación"],
+         dependencies=[Depends(allow("analista", "administrador"))])
+def investigator_budget(_: Principal = Depends(allow("analista", "administrador"))):
+    """Read budget state while recording authorized increases without resetting prior spend."""
+    from fraudguard.investigator_store import InvestigatorAuditStore, make_engine
+    engine = make_engine(config.DB_URL)
+    try:
+        store = InvestigatorAuditStore(engine)
+        return store.get_or_increase_session_budget(config.INVESTIGATOR_SESSION_ID,
+            config.INVESTIGATOR_SESSION_BUDGET_USD, "authorized_high_capacity_increase_f16c4")
+    finally:
+        engine.dispose()
+
+
+@app.post("/fraud-memory/search", tags=["fraud memory"],
+          dependencies=[Depends(allow("analista", "administrador"))])
+def buscar_memoria_fraude(req: FraudMemorySearchRequest):
+    """Recuperación documental de solo lectura; no consulta ni modifica casos."""
+    if not config.RAG_ENABLED:
+        raise HTTPException(404, "Fraud Memory no está habilitado")
+    if not config.RAG_DATABASE_URL:
+        raise HTTPException(503, "Fraud Memory no está configurado")
+    if req.as_of is not None and (req.as_of.tzinfo is None or req.as_of.utcoffset() is None):
+        raise HTTPException(422, "as_of debe incluir zona horaria")
+    if req.sources and not set(req.sources) <= set(config.RAG_ALLOWED_SOURCES):
+        raise HTTPException(422, "Filtro de fuente fuera del alcance autorizado")
+    try:
+        from datetime import timezone
+        import time
+        from fraudguard.fraud_memory import RetrievalRequest
+        from fraudguard.fraud_memory_runtime import get_retriever
+        request = RetrievalRequest(query=req.query, top_k=min(req.top_k, config.RAG_MAX_RESULTS),
+            sources=req.sources, as_of=req.as_of.astimezone(timezone.utc).date() if req.as_of else None)
+        started = time.monotonic()
+        with observabilidad.span("fraud_memory_api_search", observabilidad.activo(),
+                herramienta="fraud_memory_api_search") as trace:
+            result = get_retriever().search(request, strategy=config.RAG_STRATEGY)
+            observabilidad.salidas(trace, fraud_memory_status=result.status,
+                fraud_memory_results=len(result.results), fraud_memory_source_count=len(
+                    {row.source for row in result.results}), latency_ms=(time.monotonic()-started)*1000,
+                evidence_ref_count=len(result.results))
+        return result.model_dump(mode="json")
+    except Exception:
+        raise HTTPException(503, "Fraud Memory no disponible") from None
+
+
+# ------------------------------------------------------------------ vistas experimentales de solo lectura
+@app.get("/fraud-dna/profiles", tags=["fraud dna"],
+         dependencies=[Depends(allow("analista", "administrador"))])
+def listar_perfiles_fraud_dna(limite: int = Query(100, ge=1, le=500)):
+    """Lista snapshots disponibles sin devolver identificadores de entidad persistentes."""
+    if not config.DNA_ENABLED:
+        raise HTTPException(404, "Fraud DNA no está habilitado")
+    audit = _audit()
+    from sqlalchemy import inspect, text
+    if "fraud_dna_profiles" not in inspect(audit.engine).get_table_names():
+        return {"status": "SOURCE_UNAVAILABLE", "reason": "profile_storage_not_initialized", "profiles": []}
+    with audit.engine.connect() as conn:
+        rows = conn.execute(text("""SELECT snapshot_id, entity_id, as_of, window_days,
+            profile_version, feature_version, source_id, source_version, profile_state,
+            n_observations FROM fraud_dna_profiles ORDER BY as_of DESC, window_days DESC LIMIT :limit"""),
+            {"limit": limite}).mappings().all()
+    entity_aliases = {value: f"ENTITY-{i:04d}" for i, value in enumerate(
+        sorted({row["entity_id"] for row in rows}), 1)}
+    return {"status": "AVAILABLE" if rows else "SOURCE_UNAVAILABLE",
+            "reason": None if rows else "no_profile_snapshots",
+            "profiles": [{"snapshot_id": row["snapshot_id"], "entity_ref": entity_aliases[row["entity_id"]],
+                "as_of": row["as_of"], "window_days": row["window_days"],
+                "profile_version": row["profile_version"], "feature_version": row["feature_version"],
+                "source_id": row["source_id"], "source_version": row["source_version"],
+                "state": row["profile_state"], "observations": row["n_observations"]} for row in rows]}
+
+
+@app.get("/fraud-dna/profiles/{snapshot_id}", tags=["fraud dna"],
+         dependencies=[Depends(allow("analista", "administrador"))])
+def detalle_perfil_fraud_dna(snapshot_id: str):
+    if not config.DNA_ENABLED:
+        raise HTTPException(404, "Fraud DNA no está habilitado")
+    from sqlalchemy import inspect, text
+    audit = _audit()
+    if "fraud_dna_profiles" not in inspect(audit.engine).get_table_names():
+        raise HTTPException(404, "Snapshot no disponible")
+    with audit.engine.connect() as conn:
+        row = conn.execute(text("SELECT payload_json FROM fraud_dna_profiles WHERE snapshot_id=:id"),
+                           {"id": snapshot_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Snapshot no disponible")
+    payload = json.loads(row["payload_json"])
+    payload.get("assessment", {}).pop("entity_id", None)
+    payload.get("assessment", {}).pop("event_id", None)
+    return payload
+
+
+@app.get("/fraud-network/snapshots", tags=["fraud network"],
+         dependencies=[Depends(allow("analista", "administrador"))])
+def listar_snapshots_fraud_network(limite: int = Query(50, ge=1, le=100)):
+    if not config.NETWORK_ENABLED:
+        raise HTTPException(404, "Fraud Network no está habilitado")
+    from sqlalchemy import inspect, text
+    audit = _audit()
+    if "fraud_network_snapshots" not in inspect(audit.engine).get_table_names():
+        return {"status": "SOURCE_UNAVAILABLE", "snapshots": []}
+    with audit.engine.connect() as conn:
+        rows = conn.execute(text("""SELECT snapshot_id, as_of, window_days, graph_version,
+            feature_version, source_id, source_version, node_count, edge_count
+            FROM fraud_network_snapshots ORDER BY as_of DESC LIMIT :limit"""), {"limit": limite}).mappings().all()
+    return {"status": "AVAILABLE" if rows else "SOURCE_UNAVAILABLE",
+        "snapshots": [dict(row) for row in rows]}
+
+
+@app.get("/fraud-network/snapshots/{snapshot_id}", tags=["fraud network"],
+         dependencies=[Depends(allow("analista", "administrador"))])
+def detalle_snapshot_fraud_network(snapshot_id: str):
+    if not config.NETWORK_ENABLED:
+        raise HTTPException(404, "Fraud Network no está habilitado")
+    from sqlalchemy import inspect, text
+    audit = _audit()
+    if "fraud_network_snapshots" not in inspect(audit.engine).get_table_names():
+        raise HTTPException(404, "Snapshot no disponible")
+    with audit.engine.connect() as conn:
+        row = conn.execute(text("SELECT payload_json FROM fraud_network_snapshots WHERE snapshot_id=:id"),
+                           {"id": snapshot_id}).mappings().first()
+    if not row:
+        raise HTTPException(404, "Snapshot no disponible")
+    from fraudguard.schemas import GraphSnapshot
+    graph = GraphSnapshot.model_validate_json(row["payload_json"])
+    ordered = sorted(graph.nodes, key=lambda node: (node.node_type, node.node_id))
+    aliases = {node.node_id: f"{node.node_type}-{i:04d}" for i, node in enumerate(ordered, 1)}
+    customer_aliases = {node.node_id.rsplit(":", 1)[-1]: aliases[node.node_id]
+                        for node in ordered if node.node_type == "CUSTOMER"}
+    return {"status": "AVAILABLE", "snapshot_id": graph.snapshot_id, "as_of": graph.as_of,
+        "window_days": graph.window_days, "source_id": graph.source_id,
+        "source_version": graph.source_version, "source_complete": graph.source_complete,
+        "nodes": [{"id": aliases[node.node_id], "type": node.node_type} for node in ordered],
+        "edges": [{"id": edge.edge_id, "source": aliases[edge.source], "target": aliases[edge.target],
+                   "relation": edge.relation, "event_count": edge.event_count,
+                   "first_seen_at": edge.first_seen_at, "last_seen_at": edge.last_seen_at,
+                   "window_days": edge.window_days} for edge in graph.edges],
+        "metrics": [{"node": aliases[item.node_id], "degree": item.degree,
+                     "degree_centrality": item.degree_centrality,
+                     "betweenness_centrality": item.betweenness_centrality,
+                     "pagerank": item.pagerank, "component_size": item.component_size,
+                     "community_id": item.community_id} for item in graph.metrics],
+        "evidence": [{**item.model_dump(mode="json"),
+                      "entity_id": customer_aliases.get(item.entity_id, "ENTITY-UNAVAILABLE")}
+                     for item in graph.evidence],
+        "limitation": "La estructura de relaciones no constituye una probabilidad ni una conclusión de fraude."}
+
+
+@app.get("/auditoria/{run_id}", tags=["auditoría"],
+         dependencies=[Depends(allow("analista", "administrador"))])
+def auditoria_ejecucion(run_id: str):
+    """Trazabilidad acotada: estados y métricas permitidos, nunca prompts ni payloads completos."""
+    from sqlalchemy import select
+    audit = _audit()
+    run = audit.query(select(ejecuciones).where(ejecuciones.c.run_id == run_id))
+    if not run:
+        raise HTTPException(404, "Ejecución no encontrada")
+    steps = audit.query(select(pasos_agente.c.agente, pasos_agente.c.inicio, pasos_agente.c.fin,
+        pasos_agente.c.latencia_ms, pasos_agente.c.estado, pasos_agente.c.herramientas,
+        pasos_agente.c.error).where(pasos_agente.c.run_id == run_id).order_by(pasos_agente.c.id))
+    llm = audit.query(select(llamadas_llm.c.agente, llamadas_llm.c.modelo,
+        llamadas_llm.c.modelo_usado, llamadas_llm.c.proveedor, llamadas_llm.c.inicio,
+        llamadas_llm.c.latencia_ms, llamadas_llm.c.input_tokens, llamadas_llm.c.output_tokens,
+        llamadas_llm.c.reasoning_tokens, llamadas_llm.c.costo_usd, llamadas_llm.c.stop_reason,
+        llamadas_llm.c.error).where(llamadas_llm.c.run_id == run_id).order_by(llamadas_llm.c.id))
+    requests = audit.query(select(solicitudes_http_llm.c.agente, solicitudes_http_llm.c.modelo,
+        solicitudes_http_llm.c.secuencia, solicitudes_http_llm.c.estado,
+        solicitudes_http_llm.c.emitida, solicitudes_http_llm.c.status_code,
+        solicitudes_http_llm.c.latencia_ms, solicitudes_http_llm.c.tipo_error)
+        .where(solicitudes_http_llm.c.run_id == run_id).order_by(solicitudes_http_llm.c.id))
+    decisions = audit.query(select(decisiones_analista.c.decision_analista,
+        decisiones_analista.c.categoria_sistema, decisiones_analista.c.analista,
+        decisiones_analista.c.decidido_en).where(decisiones_analista.c.run_id == run_id))
+    for item in steps:
+        if item.get("herramientas"):
+            item["herramientas"] = json.loads(item["herramientas"])
+    return {"run": _fila_ejecucion(run[0]), "agents": steps, "llm_calls": llm,
+            "http_requests": requests, "human_decisions": decisions,
+            "privacy": "Prompt y payloads completos excluidos por diseño."}
 
 
 # ------------------------------------------------------------------ métricas y modelo

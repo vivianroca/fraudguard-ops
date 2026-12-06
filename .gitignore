@@ -37,3 +37,6 @@ mlartifacts/
 
 # Informes locales (no versionar)
 informes/
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo

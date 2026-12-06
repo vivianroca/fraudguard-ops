@@ -1,5 +1,7 @@
 # FraudGuard Ops
 
+> **F16 local frontend demo:** see [docs/frontend.md](docs/frontend.md) for isolated macOS Docker startup, URLs, demo authentication, and safe shutdown. API/frontend contracts are listed in [docs/frontend_api_contracts.md](docs/frontend_api_contracts.md).
+
 **Prototipo de triaje multiagente de alertas de fraude.** Proyecto final de Product Development
 (Universidad Galileo, 2026).
 
@@ -75,6 +77,21 @@ programadas inesperadas. Actívalos explícitamente desde Airflow solo cuando se
 El servicio `bootstrap` registra el modelo de riesgo en MLflow y lo promueve a `@campeon` si todavía
 no existe.
 
+### Frontend y extensiones analíticas
+
+El frontend React del entorno aislado de demostración tiene instrucciones propias en
+[`docs/frontend.md`](docs/frontend.md), incluidos su comando Compose, URL, autenticación y cierre que
+preserva volúmenes. No mezclar sus servicios y datos sintéticos con la instalación persistente.
+
+El repositorio incluye capacidades experimentales separadas del flujo operativo: Fraud DNA
+(perfilamiento longitudinal), Fraud Network (relaciones heterogéneas), Investigator (consulta de solo
+lectura mediante MCP) y Fraud Memory (recuperación documental local). En el Compose base permanecen
+apagadas por defecto; sus fuentes, contratos y limitaciones se documentan en
+[`docs/fraud_memory.md`](docs/fraud_memory.md) y [`docs/investigator_copilot.md`](docs/investigator_copilot.md).
+El entorno F16 de demostración puede habilitarlas solo dentro de sus bases y fixtures aislados. Ninguna
+de estas capacidades experimentales modifica las reglas operativas ni demuestra rendimiento sobre
+fraude real.
+
 ### Datos
 
 - **Sin datos de Kaggle:** la API usa la demo sintética versionada en `demo/data/` (15 cortes ficticios,
@@ -136,6 +153,8 @@ docker compose exec airflow-scheduler airflow dags pause fraudguard_cortes
 | POST | `/alertas/{run_id}/revision` | Revisión del analista (etiquetas) |
 | GET | `/metricas` · POST `/metricas/registrar` | KPIs; foto de los KPIs en MLflow |
 | POST | `/modelo/recargar` | Vuelve a leer el campeón del Model Registry |
+| POST | `/investigations` | Investigación MCP de solo lectura (deshabilitada por defecto) |
+| POST | `/fraud-memory/search` | Recuperación documental autenticada (deshabilitada por defecto) |
 
 Todas las rutas salvo `/health` requieren autenticación. Las rutas administrativas, de Airflow y de
 analista aplican roles distintos; consulta `src/fraudguard/api.py` y `src/fraudguard/auth.py` para el
@@ -145,15 +164,22 @@ mapa exacto de permisos.
 
 ```bash
 docker compose build api
-docker run --rm --network none --tmpfs /app/informes:rw,nosuid,nodev,size=16m \
+docker run --rm --network none --tmpfs /app/informes:rw,nosuid,nodev,size=16m,mode=1777 \
   -v "$PWD/docker-compose.yaml:/app/docker-compose.yaml:ro" -v "$PWD/dags:/app/dags:ro" \
   -e FRAUDGUARD_LLM=off -e OPENROUTER_API_KEY= \
   -e FRAUDGUARD_HASH_SALT=git02-tests-only-hmac-salt-do-not-reuse-0001 \
+  -e FRAUDGUARD_API_TOKEN_ANALISTA=git02-test-analyst-token-not-for-use-0001 \
+  -e FRAUDGUARD_API_TOKEN_ADMIN=git02-test-admin-token-not-for-use-0001 \
+  -e FRAUDGUARD_API_TOKEN_AIRFLOW=git02-test-airflow-token-not-for-use-0001 \
+  -e FRAUDGUARD_LLM_MAX_CALLS_PER_RUN=20 -e FRAUDGUARD_LLM_MAX_HTTP_REQUESTS_PER_RUN=20 \
+  -e FRAUDGUARD_LLM_MAX_CONCURRENCY=4 -e FRAUDGUARD_INVESTIGATOR_MAX_OUTPUT_TOKENS=2000 \
   fraudguard-ops/api:1.0.0 \
   python -m pytest -q -p no:cacheprovider
 ```
 
-Las pruebas deterministas usan datos sintéticos, proveedor LLM simulado y SQLite temporal. La prueba
+El montaje temporal `/app/informes` evita modificar benchmarks históricos y `--network none` bloquea
+conexiones externas. Los valores `git02-test-*` son marcadores sintéticos de test, nunca credenciales
+válidas. Las pruebas deterministas usan datos sintéticos, proveedor LLM simulado y SQLite temporal. La prueba
 PostgreSQL real requiere habilitación explícita mediante `FRAUDGUARD_TEST_POSTGRES=1` y una base de
 prueba; no se ejecuta por defecto. El benchmark con proveedor LLM real es experimental y no forma
 parte de la regresión local.
@@ -169,8 +195,21 @@ src/fraudguard/
   audit.py         base del producto (SQLAlchemy: PostgreSQL / SQLite)
   observabilidad.py trazas en MLflow que nunca bloquean la API
   api.py           FastAPI
+  fraud_memory.py  Recuperación documental local (RAG, experimental y apagada por defecto)
 dags/              fraudguard_cortes (3 cortes/día) y fraudguard_monitoreo_diario
 config/rules.json  umbrales y pesos de reglas (calibrables sin tocar código)
 scripts/           registrar_modelo.py, evaluate.py, data_prep auxiliares, estado_demo.sh
 ```
+
+La configuración, migración aislada, contrato y reproducción de Fraud Memory están en
+[docs/fraud_memory.md](docs/fraud_memory.md). RAG permanece apagado por defecto y no altera reglas,
+scores, categorías ni decisiones HITL.
+
+## Licencia y redistribución
+
+El repositorio de origen usado como base no incluye un archivo de licencia ni metadatos de licencia
+declarados. La publicación pública del código derivado requiere que el equipo confirme por escrito los
+derechos de redistribución con quienes poseen el código original. El repositorio destino permanece
+privado; esta nota no concede una licencia. Las dependencias de Python y npm conservan sus licencias
+upstream y deben revisarse junto con sus lockfiles antes de distribuir una imagen o paquete.
 

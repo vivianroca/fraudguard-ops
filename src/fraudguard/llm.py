@@ -70,6 +70,65 @@ def fabrica_openrouter(modelo: str, schema: type, max_tokens: int):
     return llm.with_structured_output(schema, method=config.metodo_salida_estructurada(modelo), include_raw=True)
 
 
+def invocar_herramientas_openrouter(modelo: str, tools: list[dict], mensajes: list[tuple[str, str]],
+                                    budget: HttpRequestBudget, audit: object, run_id: str,
+                                    invocation_id: str, max_tokens: int):
+    """Invoca tool calling del Investigator con los mismos límites de transporte y privacidad.
+
+    La función se mantiene aquí para que ``llm.py`` siga siendo el único módulo que llama modelos.
+    Devuelve solo AIMessage en memoria; nunca persiste prompt, respuesta ni razonamiento.
+    """
+    from langchain_openrouter import ChatOpenRouter
+
+    model_client = ChatOpenRouter(
+        model=modelo, openrouter_api_key=config.OPENROUTER_API_KEY, temperature=0,
+        max_tokens=max_tokens, request_timeout=min(30_000, max(1_000, int(budget.remaining() * 1000))),
+        max_retries=0, app_title="FraudGuard Investigator",
+        openrouter_provider={"require_parameters": True, "allow_fallbacks": False,
+            "data_collection": "deny", "zdr": True,
+            "max_price": {"prompt": config.OPENROUTER_MAX_PROMPT_PRICE,
+                          "completion": config.OPENROUTER_MAX_COMPLETION_PRICE}},
+    )
+    install_hard_budget(model_client.client, budget)
+    bound = model_client.bind_tools(tools, tool_choice="auto", strict=True, parallel_tool_calls=False)
+    invocation = make_invocation(budget, audit, run_id, invocation_id, "investigator", modelo)
+    with invocation_scope(invocation):
+        return bound.invoke(mensajes)
+
+
+async def invocar_herramientas_openrouter_async(modelo: str, tools: list[dict],
+                                                mensajes: list[tuple[str, str]],
+                                                budget: HttpRequestBudget, audit: object,
+                                                run_id: str, invocation_id: str,
+                                                max_tokens: int, *, async_transport=None):
+    """Async adapter path for MCP Investigator; cancellation propagates to HTTPX."""
+    from langchain_openrouter import ChatOpenRouter
+
+    provider_preferences = {"require_parameters": True, "allow_fallbacks": False,
+        "data_collection": "deny", "zdr": True,
+        "max_price": {"prompt": config.OPENROUTER_MAX_PROMPT_PRICE,
+                      "completion": config.OPENROUTER_MAX_COMPLETION_PRICE}}
+    model_client = ChatOpenRouter(
+        model=modelo, openrouter_api_key=config.OPENROUTER_API_KEY, temperature=0,
+        max_tokens=max_tokens, request_timeout=min(30_000, max(1_000, int(budget.remaining() * 1000))),
+        max_retries=0, app_title="FraudGuard Investigator",
+        # OpenRouter catalog metadata does not list `medium` for the current
+        # Investigator model. Leave the provider default untouched; do not reuse
+        # the operational-agent reasoning setting here.
+        reasoning=None,
+        openrouter_provider=provider_preferences,
+    )
+    install_hard_budget(model_client.client, budget, async_transport=async_transport,
+                        required_provider=provider_preferences,
+                        required_max_bytes=config.INVESTIGATOR_MAX_INPUT_BYTES_UTF8)
+    bound = model_client.bind_tools(tools, tool_choice="auto", strict=True,
+                                    parallel_tool_calls=False).bind(provider=provider_preferences)
+    invocation = make_invocation(budget, audit, run_id, invocation_id, "investigator", modelo)
+    with invocation_scope(invocation):
+        # Bind provider preferences onto the tool-call Runnable so they remain in the actual HTTP body.
+        return await bound.ainvoke(mensajes)
+
+
 class LLMClient:
     def __init__(self, audit: AuditLog, run_id: str, enabled: Optional[bool] = None,
                  modelo: Optional[str] = None, modelo_respaldo: Optional[str] = None,

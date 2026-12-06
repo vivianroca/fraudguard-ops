@@ -1,0 +1,7 @@
+{
+  "browser": "Google Chrome via Playwright",
+  "viewport": "1440x900",
+  "authenticated": true,
+  "screenshots": 8,
+  "pageErrors": []
+}
