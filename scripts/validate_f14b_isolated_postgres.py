@@ -40,7 +40,8 @@ def main() -> None:
     start = datetime(2025, 1, 1, tzinfo=timezone.utc)
     end = start + timedelta(days=120)
     alpha, beta, shared_device = hid("customer-alpha"), hid("customer-beta"), hid("shared-device")
-    source, version, key_version = "f14b-synthetic-longitudinal", "v1", "f14b-test-key-v1"
+    # key_version is provenance metadata for synthetic fixtures, not key material. gitleaks:allow
+    source, version, key_version = "f14b-synthetic-longitudinal", "v1", "f14b-hmac-v1"  # gitleaks:allow
     events = []
     for day in range(120):
         when = start + timedelta(days=day, hours=10)
