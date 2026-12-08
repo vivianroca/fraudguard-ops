@@ -45,7 +45,8 @@ def test_renderer_uses_deterministic_recovery_only_for_relevant_verified_tool():
                                  "rule": "R04"}}
     consulted = [{"tool": "get_case_evidence", "result": {
         "status": "AVAILABLE", "evidence_refs": ["CASE-EV-0001"]}}]
-    model_abstained = {"status": "INSUFFICIENT", "findings": [], "limitations": [],
+    model_abstained = {"status": "INSUFFICIENT", "intent": "ANALYSIS", "topics": ["CASE_EVIDENCE"],
+                       "findings": [], "limitations": ["insufficient_verified_evidence"],
                        "consulted_tools": consulted}
     status, _answer, findings = render_investigation_result(
         model_abstained, context, catalog, question="¿Qué evidencia del caso existe?"
@@ -54,7 +55,8 @@ def test_renderer_uses_deterministic_recovery_only_for_relevant_verified_tool():
     assert findings[0]["evidence_ref"] == "CASE-EV-0001"
     assert findings[0]["source"] == "case"
 
-    assert render_investigation_result(model_abstained, context, catalog,
+    risk_question = {**model_abstained, "topics": ["RISK_PROBABILITY"]}
+    assert render_investigation_result(risk_question, context, catalog,
         question="¿Qué probabilidad de fraude tiene?" )[0] == "INSUFFICIENT"
     invented = {**model_abstained, "limitations": ["invalid_or_unverified_final_response"]}
     assert render_investigation_result(invented, context, catalog,

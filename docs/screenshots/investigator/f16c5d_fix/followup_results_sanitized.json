@@ -1,0 +1,62 @@
+{
+  "phase": "F16-C5D-FIX",
+  "run_id": "5584a7720b46",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
+  "same_browser_session": true,
+  "stop_reason": "prioritization_not_useful_or_evidence_missing",
+  "turns": [
+    {
+      "investigation_id": "ce165cd27b83482daa9ac13eb02d4adb",
+      "mode": "FULL_RUN",
+      "status": "INSUFFICIENT",
+      "intent": "INSUFFICIENT",
+      "response_mode": "INSUFFICIENT",
+      "response": "La información disponible no permite responder con evidencia verificada.",
+      "tools_used": [
+        "get_execution_priority_candidates"
+      ],
+      "findings": [],
+      "claims": [],
+      "data_gaps": [],
+      "limitations": [
+        "intent_changed_during_plan",
+        "Counts describe persisted cases, not unique customers.",
+        "No relationship between cases is inferred."
+      ],
+      "continuity_token_present": true,
+      "conversation_id": "f26950aca40949e49d50b54abbfcede3",
+      "budget": {
+        "logical_calls": 2,
+        "http_requests": 2,
+        "tool_calls": 1,
+        "iterations": 2,
+        "latency_ms": 6012.645835988224,
+        "input_tokens": 7115,
+        "output_tokens": 352,
+        "reasoning_tokens": 240,
+        "cost_estimated_usd": 0.0864,
+        "cost_actual_usd": 0.000219375,
+        "cost_reported_sum_usd": 0.000219375,
+        "cost_complete": true,
+        "session_spent_usd": 0.12167933500000001,
+        "session_reserved_usd": 0,
+        "session_remaining_usd": 1.878320665
+      },
+      "id": "02-prioritization",
+      "question": "¿Qué casos debería priorizar como analista y qué evidencia respalda esa recomendación?",
+      "request": {
+        "continuity_token_present": false,
+        "conversation_id": null,
+        "all_cases": true,
+        "case_ref_count": 0
+      },
+      "visible_in_browser": "FRAUDGUARD INVESTIGATOR\nINSUFFICIENT\nINSUFFICIENT\nINSUFFICIENT\n6.0 s\n\nLa información disponible no permite responder con evidencia verificada.\n\nAggregated from the complete persisted execution. No raw case rows were sent to the model.\n\nEvidence\n0\nTools & limitations\n1\nTelemetry\n2 HTTP",
+      "visible_answer_contains_case_alias": false,
+      "case_aliases_in_answer": [],
+      "has_supporting_findings": false
+    }
+  ],
+  "caveats": [
+    "No prompt, credential, continuity token value or raw reasoning was persisted."
+  ]
+}

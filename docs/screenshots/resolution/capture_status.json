@@ -1,0 +1,23 @@
+{
+  "screenshots": 7,
+  "pageErrors": [],
+  "viewport": "1280x800",
+  "providerCalls": 0,
+  "responsiveChecks": [
+    {
+      "viewport": "1280x800",
+      "noHorizontalOverflow": true,
+      "columnsDoNotOverlap": true
+    },
+    {
+      "viewport": "1440x900",
+      "noHorizontalOverflow": true,
+      "columnsDoNotOverlap": true
+    },
+    {
+      "viewport": "1920x1080",
+      "noHorizontalOverflow": true,
+      "columnsDoNotOverlap": true
+    }
+  ]
+}

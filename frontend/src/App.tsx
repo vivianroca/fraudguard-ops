@@ -1,18 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, BrainCircuit, Check, ChevronDown, CircleHelp, Clock3, FileSearch, FileText, Fingerprint, GitBranch, LayoutDashboard, ListFilter, LockKeyhole, LogOut, Menu, Network, PanelLeftClose, Play, Search, ShieldCheck, Sparkles, Upload, UserRoundCheck, X } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, BrainCircuit, Check, ChevronDown, CircleHelp, Clock3, FileSearch, FileText, Fingerprint, GitBranch, LayoutDashboard, ListFilter, LockKeyhole, LogOut, Menu, Network, PanelLeftClose, PanelLeftOpen, Play, Search, ShieldCheck, Sparkles, Upload, UserRoundCheck, X, ScanSearch } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import CytoscapeComponent from 'react-cytoscapejs'
 const CytoscapeView: any = CytoscapeComponent
-import { api, hasBearer, setBearer, type Case, type Detail, type Health, type Metrics, type Run, type InvestigationAvailability, type InvestigationResponse } from './api'
+import { ApiRequestError, api, downloadApiFile, hasBearer, setBearer, type Case, type Detail, type Health, type Metrics, type Run, type InvestigationAvailability, type InvestigationResponse } from './api'
 import { InvestigatorWorkspace } from './InvestigatorWorkspace'
+import { ResolutionWorkspace } from './ResolutionWorkspace'
+import './navigation.css'
 
-type Page = 'Overview' | 'Alert Management' | 'Fraud DNA' | 'Fraud Network' | 'Investigator' | 'Fraud Memory' | 'Audit & Monitoring'
-const nav: {name: Page; icon: typeof Activity}[] = [
-  { name: 'Overview', icon: LayoutDashboard }, { name: 'Alert Management', icon: AlertTriangle },
-  { name: 'Fraud DNA', icon: Fingerprint }, { name: 'Fraud Network', icon: Network },
-  { name: 'Investigator', icon: BrainCircuit }, { name: 'Fraud Memory', icon: FileSearch },
-  { name: 'Audit & Monitoring', icon: Activity },
+type Page = 'Overview' | 'Alert Management' | 'Fraud DNA' | 'Fraud Network' | 'Investigator' | 'Fraud Resolution' | 'Fraud Memory' | 'Audit & Monitoring'
+const navGroups: {heading: string; items: {name: Page; icon: typeof Activity}[]}[] = [
+  { heading: 'Overview', items: [{ name: 'Overview', icon: LayoutDashboard }] },
+  { heading: 'INTELLIGENCE', items: [{ name: 'Fraud Resolution', icon: ScanSearch }, { name: 'Investigator', icon: BrainCircuit }] },
+  { heading: 'FRAUD OPERATIONS', items: [{ name: 'Alert Management', icon: AlertTriangle }] },
+  { heading: 'ANALYTICAL TOOLS', items: [
+    { name: 'Fraud DNA', icon: Fingerprint }, { name: 'Fraud Network', icon: Network }, { name: 'Fraud Memory', icon: FileSearch },
+  ] },
+  { heading: 'GOVERNANCE', items: [{ name: 'Audit & Monitoring', icon: Activity }] },
 ]
 const palette = ['#2DD4BF', '#8B5CF6', '#FBBF24', '#FB7185', '#38BDF8']
 const money = (n?: number) => n == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
@@ -29,32 +34,50 @@ function AuthGate({ onLogin }: { onLogin: (token: string) => void }) {
 }
 
 function App() {
+  const queryClient = useQueryClient()
   const [token, setToken] = useState('')
   const [page, setPage] = useState<Page>('Overview')
   const [selectedRun, setSelectedRun] = useState<string>('')
   const [mobileNav, setMobileNav] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem('fraudguard-sidebar-collapsed-v1') === 'true' } catch { return false }
+  })
+  useEffect(() => {
+    try { localStorage.setItem('fraudguard-sidebar-collapsed-v1', String(sidebarCollapsed)) } catch { /* visual preference only */ }
+  }, [sidebarCollapsed])
+  const logout = () => {
+    setBearer(''); setToken(''); setSelectedRun(''); setPage('Overview'); setMobileNav(false)
+    queryClient.clear()
+  }
   if (!hasBearer()) return <AuthGate onLogin={setToken}/>
-  return <div className="shell"><aside className={`sidebar ${mobileNav ? 'show' : ''}`}><div className="brand"><div className="brand-mark"><ShieldCheck size={21}/></div><div><b>FraudGuard</b><small>INTELLIGENCE PLATFORM</small></div><button className="icon-btn collapse" onClick={() => setMobileNav(false)} aria-label="Close navigation"><PanelLeftClose size={17}/></button></div><div className="workspace"><span className="workspace-dot"/> DEMO WORKSPACE <ChevronDown size={13}/></div><nav>{nav.map(item => <button key={item.name} className={`nav-item ${page === item.name ? 'active' : ''}`} onClick={() => { setPage(item.name); setMobileNav(false) }}><item.icon size={17}/><span>{item.name}</span>{item.name === 'Alert Management' && <span className="nav-count">•</span>}</button>)}</nav><div className="side-bottom"><div className="side-status"><span className="live-dot"/><span>DETERMINISTIC MODE</span></div><button className="profile" onClick={() => { setBearer(''); setToken('') }}><div className="avatar">AR</div><div><b>Analyst session</b><small>Local demo access</small></div><LogOut size={16}/></button></div></aside><main className="main"><header className="topbar"><button className="icon-btn mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu/></button><div className="crumb">FraudGuard <span>/</span> <b>{page}</b></div><div className="top-right"><span className="env-pill"><span/> SYNTHETIC DEMO</span><span className="top-divider"/><button className="help-btn"><CircleHelp size={16}/> Help</button><div className="avatar small">AR</div></div></header><div className="page-content"><PageContent page={page} selectedRun={selectedRun} setSelectedRun={setSelectedRun}/></div></main></div>
+  return <div className={`shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}><aside className={`sidebar ${mobileNav ? 'show' : ''}`}><div className="brand"><div className="brand-mark"><ShieldCheck size={21}/></div>{!sidebarCollapsed&&<div><b>FraudGuard</b><small>INTELLIGENCE PLATFORM</small></div>}<button className="icon-btn collapse" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>{sidebarCollapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}</button></div><button className="workspace" title="Demo workspace"><span className="workspace-dot"/>{!sidebarCollapsed&&<>DEMO WORKSPACE <ChevronDown size={13}/></>}</button><nav>{navGroups.map(group=><section className="nav-group" key={group.heading} aria-label={group.heading}>{!sidebarCollapsed&&<h2>{group.heading}</h2>}{group.items.map(item=><button key={item.name} title={sidebarCollapsed?item.name:undefined} aria-label={item.name} className={`nav-item ${page === item.name ? 'active' : ''}`} onClick={() => { setPage(item.name); setMobileNav(false) }}><item.icon size={17}/>{!sidebarCollapsed&&<span>{item.name}</span>}{!sidebarCollapsed&&item.name === 'Alert Management' && <span className="nav-count">•</span>}</button>)}</section>)}</nav><div className="side-bottom"><div className="side-status"><span className="live-dot"/>{!sidebarCollapsed&&<span>DETERMINISTIC MODE</span>}</div><button className="profile" onClick={logout} aria-label="Sign out" title={sidebarCollapsed?'Sign out':undefined}><div className="avatar">AR</div>{!sidebarCollapsed&&<div><b>Analyst session</b><small>Local demo access</small></div>}<LogOut size={16}/></button></div></aside><main className="main"><header className="topbar"><button className="icon-btn mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu/></button><div className="crumb">FraudGuard <span>/</span> <b>{page}</b></div><div className="top-right"><span className="env-pill"><span/> SYNTHETIC DEMO</span><span className="top-divider"/><button className="help-btn"><CircleHelp size={16}/> Help</button><div className="avatar small">AR</div></div></header><div className="page-content"><PageContent page={page} selectedRun={selectedRun} setSelectedRun={setSelectedRun} onRequestSignIn={logout}/></div></main></div>
 }
 
-function PageContent({ page, selectedRun, setSelectedRun }: {page: Page; selectedRun: string; setSelectedRun:(id:string)=>void}) {
-  switch(page) {
-    case 'Overview': return <Overview onRun={setSelectedRun}/>
-    case 'Alert Management': return <Alerts selectedRun={selectedRun} onRun={setSelectedRun}/>
-    case 'Fraud DNA': return <FraudDNA/>
-    case 'Fraud Network': return <FraudNetwork/>
-    case 'Investigator': return <InvestigatorWorkspace selectedRun={selectedRun} onRun={setSelectedRun}/>
-    case 'Fraud Memory': return <FraudMemory/>
-    default: return <AuditMonitoring/>
-  }
+function PageContent({ page, selectedRun, setSelectedRun, onRequestSignIn }: {page: Page; selectedRun: string; setSelectedRun:(id:string)=>void;onRequestSignIn:()=>void}) {
+  const content = (() => {
+    switch(page) {
+      case 'Overview': return <Overview onRun={setSelectedRun}/>
+      case 'Alert Management': return <Alerts selectedRun={selectedRun} onRun={setSelectedRun} onRequestSignIn={onRequestSignIn}/>
+      case 'Fraud DNA': return <FraudDNA/>
+      case 'Fraud Network': return <FraudNetwork/>
+      case 'Investigator': return <InvestigatorWorkspace selectedRun={selectedRun} onRun={setSelectedRun}/>
+      case 'Fraud Resolution': return null
+      case 'Fraud Memory': return <FraudMemory/>
+      default: return <AuditMonitoring/>
+    }
+  })()
+  return <>{page !== 'Fraud Resolution' && content}<div className={page === 'Fraud Resolution' ? '' : 'persistent-resolution-hidden'} aria-hidden={page !== 'Fraud Resolution'}>
+    <ResolutionWorkspace onRun={setSelectedRun} onRequestSignIn={onRequestSignIn}/>
+  </div></>
 }
 
 function Title({ eyebrow, title, subtitle, action }: {eyebrow:string;title:string;subtitle:string;action?:React.ReactNode}) { return <div className="page-heading"><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{subtitle}</p></div>{action}</div> }
 function useOverview() { const health = useQuery({queryKey:['health'],queryFn:()=>api<Health>('/health')}); const metrics = useQuery({queryKey:['metrics'],queryFn:()=>api<Metrics>('/metricas')}); const runs=useQuery({queryKey:['runs'],queryFn:()=>api<Run[]>('/alertas?limite=8')}); return {health,metrics,runs} }
 function Overview({onRun}:{onRun:(id:string)=>void}) {
+  const qc = useQueryClient()
   const {health,metrics,runs}=useOverview(); const m=metrics.data; const categories=Object.entries(m?.por_categoria||{}).map(([name,value],i)=>({name:name.replace(' (Falso Positivo',''),value,color:palette[i%palette.length]})); const categoryCount=(part:string)=>Object.entries(m?.por_categoria||{}).find(([name])=>name.toLowerCase().includes(part))?.[1]??0;
   const chart=(runs.data||[]).slice().reverse().map((r,i)=>({date:r.inicio?new Date(r.inicio).toLocaleDateString('en-US',{month:'short',day:'numeric'}):`Run ${i+1}`,cases:r.n_casos||0,latency:r.latencia_s||0}));
-  return <><Title eyebrow="COMMAND CENTER" title="Overview" subtitle="Operational health and synthetic demo activity at a glance." action={<button className="secondary" onClick={()=>window.location.reload()}><Activity size={15}/> Refresh data</button>}/>
+  return <><Title eyebrow="COMMAND CENTER" title="Overview" subtitle="Operational health and synthetic demo activity at a glance." action={<button className="secondary" onClick={()=>{void qc.invalidateQueries({queryKey:['health']});void qc.invalidateQueries({queryKey:['metrics']});void qc.invalidateQueries({queryKey:['runs']})}}><Activity size={15}/> Refresh data</button>}/>
     <div className="notice"><div className="notice-icon"><ShieldCheck size={17}/></div><div><b>Synthetic demonstration data</b><span>All displayed case activity comes from the versioned demo dataset. It is not evidence of real fraud performance.</span></div><span className="notice-tag">DEMO DATA</span></div>
     {metrics.isLoading?<Loading/>:metrics.error?<ErrorState error={metrics.error}/>:<>
     <div className="stat-grid"><Stat icon={GitBranch} label="Cuts processed" value={m?.cortes_procesados??0} foot={`${m?.cortes_con_error??0} with errors`} tone="teal"/><Stat icon={FileText} label="Cases analyzed" value={m?.casos??0} foot="Across completed cuts" tone="violet"/><Stat icon={UserRoundCheck} label="Pending human review" value={m?.escalados_al_analista??0} foot="Escalated cases" tone="amber"/><Stat icon={AlertTriangle} label="Possible fraud" value={categoryCount('posible fraude')} foot="Current system category" tone="amber"/><Stat icon={X} label="False positives" value={categoryCount('falso positivo')} foot="Current system category" tone="blue"/><Stat icon={Clock3} label="Average latency" value={`${m?.latencia_s?.media??0}s`} foot={m?.latencia_s?`P95 ${m.latencia_s.p95}s`:'No execution data'} tone="blue"/></div>
@@ -70,13 +93,15 @@ function ErrorState({error}:{error:unknown}){return <div className="error-box"><
 function Empty({message}:{message:string}){return <div className="empty"><div><FileSearch size={20}/></div><span>{message}</span></div>}
 function caseReference(target:Case,_cases:Case[]){return target.case_ref}
 
-function Alerts({selectedRun,onRun}:{selectedRun:string;onRun:(id:string)=>void}) {
+function Alerts({selectedRun,onRun,onRequestSignIn}:{selectedRun:string;onRun:(id:string)=>void;onRequestSignIn:()=>void}) {
  const qc=useQueryClient(); const [filter,setFilter]=useState('All priorities');const [category,setCategory]=useState('All categories');const [comment,setComment]=useState('');const [reviewCase,setReviewCase]=useState<Case|null>(null);const [decision,setDecision]=useState('Requiere Seguimiento Menor');const [file,setFile]=useState<File|null>(null);
+ const [reportError,setReportError]=useState('');const [reportLoading,setReportLoading]=useState(false)
  const runs=useQuery({queryKey:['runs','all'],queryFn:()=>api<Run[]>('/alertas?limite=100')}); const detail=useQuery({queryKey:['detail',selectedRun],queryFn:()=>api<Detail>(`/alertas/${selectedRun}`),enabled:Boolean(selectedRun)}); const inbox=useQuery({queryKey:['inbox'],queryFn:()=>api<{total:number;reportes:Array<{archivo:string;corte:string;procesado:boolean}>}>('/bandeja')});
  const process=useMutation({mutationFn:async()=>{if(!file)throw new Error('Choose a CSV first');const body=new FormData();body.set('archivo',file);return api<Run>('/cortes',{method:'POST',body})},onSuccess:(r)=>{onRun(r.run_id);void qc.invalidateQueries({queryKey:['runs']});void qc.invalidateQueries({queryKey:['inbox']});setFile(null)}})
  const review=useMutation({mutationFn:()=>api(`/alertas/${selectedRun}/revision`,{method:'POST',body:JSON.stringify({segundos:0,decisiones:reviewCase?[{cliente_id:reviewCase.cliente_id,decision_analista:decision,comentario:comment}]:[]})}),onSuccess:()=>{setReviewCase(null);setComment('');void qc.invalidateQueries({queryKey:['detail',selectedRun]});void qc.invalidateQueries({queryKey:['runs']})}})
  const visible=(detail.data?.casos||[]).filter(c=>(filter==='All priorities'||c.prioridad===filter)&&(category==='All categories'||c.categoria===category));
- return <><Title eyebrow="OPERATIONS" title="Alert Management" subtitle="Process synthetic cuts, inspect cases, and record auditable analyst decisions." action={<a className="secondary" href={selectedRun?`/api/alertas/${selectedRun}/informe`:undefined} target="_blank"><ArrowDownToLine size={15}/> Executive report</a>}/>
+ const downloadReport=async()=>{if(!selectedRun)return;setReportLoading(true);setReportError('');try{await downloadApiFile(`/alertas/${selectedRun}/informe`,`fraudguard-report-${selectedRun.slice(0,12)}.pdf`)}catch(error){if(error instanceof ApiRequestError&&error.status===401)setReportError('Your analyst session is invalid or expired. Sign in again to download the report.');else if(error instanceof ApiRequestError&&error.status===403)setReportError('Your role cannot download this run report.');else if(error instanceof ApiRequestError&&error.status===413)setReportError('The report exceeded the API response limit. Narrow the run or contact an administrator.');else setReportError('The report could not be downloaded. Your session remains active; retry after checking API availability.')}finally{setReportLoading(false)}}
+ return <><Title eyebrow="OPERATIONS" title="Alert Management" subtitle="Process synthetic cuts, inspect cases, and record auditable analyst decisions." action={<button className="secondary" disabled={!selectedRun||reportLoading} onClick={()=>void downloadReport()}><ArrowDownToLine size={15}/>{reportLoading?'Preparing report…':'Executive report'}</button>}/>{reportError&&<div className="resolution-error" role="alert"><span>{reportError}</span>{reportError.includes('Sign in again')&&<button className="secondary" onClick={onRequestSignIn}>Sign in again</button>}</div>}
  <div className="grid-2 alerts-top"><Card title="Upload a transaction cut" sub="CSV files are validated and processed by the existing pipeline"><div className="upload-row"><label className="file-picker"><Upload size={17}/><span>{file?.name||'Choose a CSV file'}</span><input type="file" accept=".csv,text/csv" onChange={e=>setFile(e.target.files?.[0]||null)}/></label><button className="primary" disabled={!file||process.isPending} onClick={()=>process.mutate()}><Play size={15}/>{process.isPending?'Processing…':'Process cut'}</button></div>{process.error&&<p className="inline-error">{process.error.message}</p>}{process.data&&<p className="inline-success">Cut completed · run {process.data.run_id}</p>}</Card><Card title="Cut inbox" sub={`${inbox.data?.total??0} reports available in synthetic demo data`}><div className="inbox-mini">{(inbox.data?.reportes||[]).slice(-4).reverse().map(row=><div key={row.archivo}><FileText size={15}/><span>{row.archivo}</span><small>{row.corte}</small><button className="text-btn" onClick={()=>api<Run>(`/cortes/bandeja/${row.archivo}`,{method:'POST'}).then(r=>{onRun(r.run_id);void qc.invalidateQueries({queryKey:['runs']})}).catch(()=>{})}>Process</button></div>)}</div></Card></div>
  <Card title="Case queue" sub="Select a processing run to inspect cases and review decisions" action={<select className="compact-select" value={selectedRun} onChange={e=>onRun(e.target.value)}><option value="">Select a run</option>{(runs.data||[]).map(r=><option key={r.run_id} value={r.run_id}>{r.run_id.slice(0,10)} · {r.archivo}</option>)}</select>}>
  {selectedRun&&detail.isLoading?<Loading/>:selectedRun&&detail.error?<ErrorState error={detail.error}/>:<><div className="filter-row"><ListFilter size={15}/><select value={category} onChange={e=>setCategory(e.target.value)}><option>All categories</option>{[...new Set((detail.data?.casos||[]).map(c=>c.categoria))].map(c=><option key={c}>{c}</option>)}</select><select value={filter} onChange={e=>setFilter(e.target.value)}><option>All priorities</option><option>Alta</option><option>Media</option><option>Baja</option></select>{detail.data&&<span className="filter-count">{visible.length} cases · {detail.data.resumen_fuente==='plantilla'?'deterministic report':detail.data.resumen_fuente}</span>}</div><div className="table-wrap cases-table"><table><thead><tr><th>CLIENT REF</th><th>CATEGORY</th><th>PRIORITY</th><th>RISK SCORE</th><th>RULES</th><th>HITL</th><th/></tr></thead><tbody>{visible.map(c=><tr key={c.cliente_id}><td><b>{caseReference(c,detail.data?.casos||[])}</b></td><td><span className="category-pill">{c.categoria}</span></td><td><span className={`priority ${c.prioridad?.toLowerCase()}`}>{c.prioridad}</span></td><td><div className="score"><span><i style={{width:`${Math.round((c.score_reglas||0)*100)}%`}}/></span><b>{Math.round((c.score_reglas||0)*100)}</b></div></td><td>{(c.reglas_activadas||[]).join(', ')||'—'}</td><td>{c.escalado_humano?<span className="status review"><i/>Review</span>:<span className="muted-text">—</span>}</td><td><button className="text-btn" onClick={()=>setReviewCase(c)}>Review</button></td></tr>)}</tbody></table>{!selectedRun&&<Empty message="Choose a run or process a cut to load cases"/>}{selectedRun&&!visible.length&&<Empty message="No cases match these filters"/>}</div></>}

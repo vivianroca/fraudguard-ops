@@ -1,0 +1,103 @@
+---
+pagetitle: "FraudGuard Ops | Defensa técnica"
+format:
+  revealjs:
+    title-slide: false
+---
+
+## Anexo técnico
+
+::: {.kicker}
+Material de respaldo · fuera de los cinco minutos
+:::
+
+::: {.hero style="font-size:1.9em"}
+Decisiones de diseño
+:::
+
+::: {.subtitle}
+Arquitectura · evidencia · evaluación · límites
+:::
+
+[Volver a la presentación](index.html)
+
+## A1 / Agentes y responsabilidades
+
+| Componente | Responsabilidad |
+|---|---|
+| Ingesta | Validación de datos y seudonimización |
+| Auditor | Reglas, métricas y señales de riesgo |
+| Clasificador | Dictamen; LLM en zona gris cuando está habilitado |
+| Sintetizador | Reporte basado en resultados |
+| Investigator | Investigación interactiva de solo lectura |
+
+::: {.band}
+Los componentes operativos pueden funcionar de forma determinista con LLM deshabilitado. Resolution es una extensión en desarrollo.
+:::
+
+::: {.small}
+Fuentes: diagnóstico upstream; F16-C; F09-B5; F09-D.
+:::
+
+## A2 / ¿Por qué MCP?
+
+```{=html}
+<div class="pipeline"><div class="node">Pregunta</div><span class="arrow">→</span><div class="node">Planner LLM</div><span class="arrow">→</span><div class="node">MCP stdio</div><span class="arrow">→</span><div class="node">Datos autorizados</div></div>
+<div class="band">La herramienta devuelve evidencia estructurada; el sistema valida referencias y elabora la respuesta.</div>
+<div class="tiles"><div class="tile"><strong>Separación</strong><p>El modelo elige herramientas; el código ejecuta cálculos.</p></div><div class="tile"><strong>Seguridad</strong><p>Catálogo autorizado y límites de alcance.</p></div><div class="tile"><strong>Reutilización</strong><p>Un servidor de herramientas para diferentes análisis.</p></div></div>
+```
+
+::: {.small}
+Fuente: F14; F16-C5C; F16-C5E2, catálogo v8 (22 herramientas).
+:::
+
+## A3 / Evidencia estadística verificable
+
+```{=html}
+<div class="tiles"><div class="tile"><div class="metric">27</div><strong>Casos sintéticos</strong><p>Fixture controlado de comparación.</p></div><div class="tile"><div class="metric">41.75%</div><strong>Menor payload</strong><p>9,192 → 5,354 bytes; mismas seis dimensiones.</p></div><div class="tile"><div class="metric">42/42</div><strong>Pruebas aprobadas</strong><p>Regresión, autorización, integridad y continuidad.</p></div></div>
+```
+
+::: {.band}
+No se redujo la población analizada. El cálculo conserva denominadores, cobertura y referencias verificables.
+:::
+
+::: {.small}
+Fuente: F16-C5E2-FIX2. Validación offline; no demuestra exactitud semántica del LLM en vivo ni desempeño predictivo.
+:::
+
+## A4 / Seguridad y guardrails
+
+```{=html}
+<div class="tiles two"><div class="tile"><div class="metric">35/35</div><strong>Controles deterministas</strong><p>Aprobados en F08-C; un control semántico no evaluado.</p></div><div class="tile"><div class="metric">71</div><strong>Pruebas aprobadas</strong><p>Una omitida, cero fallidas en la suite F08-C.</p></div></div>
+```
+
+- Entradas y salidas estructuradas, referencias restringidas al caso.
+- Autenticación, permisos, seudonimización y límites de recursos.
+- Respuestas inválidas no participan en el dictamen.
+
+::: {.small}
+Fuente: F08-B y F08-C. Las pruebas con mocks no certifican resistencia a jailbreaks ni ausencia de alucinaciones.
+:::
+
+## A5 / Shadow Mode y supervisión humana
+
+```{=html}
+<div class="arch-store">Caso operativo</div><div class="tiles two"><div class="tile"><strong>Flujo operativo</strong><p>Clasificador → revisión humana cuando corresponde → decisión registrada.</p></div><div class="tile"><strong>Flujo experimental</strong><p>DNA / Network → señales adicionales sin cambios de score, categoría o HITL.</p></div></div><div class="band"><b>Resolution (en desarrollo):</b> recomendaciones y preselección; confirmación final humana.</div>
+```
+
+::: {.small}
+Fuentes: F12-B, F13; Resolution corresponde al diseño propuesto, no a una validación concluida.
+:::
+
+## A6 / Limitaciones y próximos pasos
+
+- Demo con datos sintéticos y scores precalculados; no demuestra rendimiento predictivo en vivo.
+- DNA y Network requieren fuentes longitudinales compatibles con cada caso.
+- Validación semántica y latencia de Investigator aún en consolidación.
+- Resolution, calibración y evaluación con etiquetas reales: pendientes de cierre.
+
+::: {.band}
+El objetivo es apoyar la investigación, no afirmar que el sistema determina fraude con certeza.
+:::
+
+[Repositorio GitHub](https://github.com/vivianroca/fraudguard-ops) · [Volver a la presentación](index.html)

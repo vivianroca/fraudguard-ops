@@ -31,12 +31,14 @@ def _context():
 
 
 def _tool(name, arguments, call_id="call-1"):
-    return {"id": call_id, "name": name, "arguments": arguments}
+    return {"id": call_id, "name": name, "arguments": {**arguments, "intent": "ANALYSIS"}}
 
 
 def _final(refs):
     return {"id": "final", "name": "__final__", "arguments": {
-        "status": "ANSWERED", "evidence_refs": refs, "limitation_codes": []}}
+        "status": "ANSWERED" if refs else "INSUFFICIENT", "intent": "ANALYSIS" if refs else "INSUFFICIENT",
+        "topics": ["CASE_EVIDENCE"] if refs else ["OTHER"],
+        "evidence_refs": refs, "limitation_codes": []}}
 
 
 class _Audit:
@@ -189,8 +191,11 @@ def test_f14d_duplicate_tool_calls_do_not_execute_twice():
     ])
     audit = _Audit()
     result = _run(planner, audit=audit)
-    assert result["status"] == "EVIDENCE_BACKED"
-    assert result["budget"]["tool_calls"] == 1
+    # Repeated IDs in one assistant response violate the wire protocol. Reject the
+    # whole batch before executing any tool, so the provider never sees an orphaned result.
+    assert result["status"] == "INSUFFICIENT"
+    assert result["limitations"] == ["duplicate_tool_call"]
+    assert result["budget"]["tool_calls"] == 0
     assert sum(row[3] == "REJECTED" for row in audit.tools) == 1
 
 
@@ -262,8 +267,9 @@ def test_f14d_prompt_has_only_primary_scope_aliases_and_current_tool_docs(monkey
 
         async def fake_invoke(_model, _tools, messages, _budget, _audit, _run, _invocation,
                               _max_tokens, **_kwargs):
-            captured["system"] = messages[0][1]
-            captured["payload"] = json.loads(messages[1][1])
+            captured["roles"] = [message.type for message in messages]
+            captured["system"] = messages[0].content
+            captured["payload"] = json.loads(messages[1].content)
             return Message()
 
         monkeypatch.setattr(config, "OPENROUTER_API_KEY", "synthetic-key")
@@ -275,6 +281,8 @@ def test_f14d_prompt_has_only_primary_scope_aliases_and_current_tool_docs(monkey
         await planner.plan("¿Qué dispositivos se comparten?", tools, [])
         assert captured["payload"]["authorized_subject"] == {
             "case_ref": "CASE-0001", "entity_ref": "ENTITY-0001"}
+        assert captured["roles"] == ["system", "human"]
+        assert "history" not in captured["payload"]
         assert "ENTITY-0002" not in json.dumps(captured["payload"])
         assert "ENTITY-0003" not in json.dumps(captured["payload"])
         assert "get_data_availability solo informa" in captured["system"]

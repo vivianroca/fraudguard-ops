@@ -1,0 +1,6 @@
+_output/
+.quarto/
+.DS_Store
+
+/.quarto/
+**/*.quarto_ipynb

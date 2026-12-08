@@ -1,0 +1,19 @@
+{
+  "status": "ANSWERED",
+  "answer": "En la ejecución completa (27 casos persistidos), las reglas más frecuentes son R06 «Dominio de email de alto riesgo» y R07 «Cliente sin historial», con 6 casos cada una; les siguen R05 «Monto atípico vs. historial» y R09 «Concentración en producto de alto riesgo», con 5 casos cada una. La revisión humana se requiere en 13 de 27 casos, es decir, el 48,15%.",
+  "evidence_refs": ["RUN-EV-AGG-0001"],
+  "details": {
+    "total_cases": 27,
+    "top_rules": [
+      {"rule_id": "R06", "name": "Dominio de email de alto riesgo", "count": 6},
+      {"rule_id": "R07", "name": "Cliente sin historial", "count": 6},
+      {"rule_id": "R05", "name": "Monto atípico vs. historial", "count": 5},
+      {"rule_id": "R09", "name": "Concentración en producto de alto riesgo", "count": 5}
+    ],
+    "human_review": {"required": 13, "percentage": 48.15},
+    "limitations": [
+      "Los conteos describen casos persistidos, no clientes únicos.",
+      "No se infiere relación entre casos."
+    ]
+  }
+}

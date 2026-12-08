@@ -1,0 +1,157 @@
+---
+pagetitle: "FraudGuard Ops"
+format:
+  revealjs:
+    title-slide: false
+---
+
+## {.unnumbered}
+
+::: {.kicker}
+Universidad Galileo · Data Science at Work · 2026
+:::
+
+::: {.hero}
+FraudGuard Ops
+:::
+
+::: {.subtitle}
+Sistema multiagente de apoyo a la investigación de fraude transaccional
+:::
+
+::: {.rule}
+:::
+
+::: {.accent}
+Inteligencia artificial multiagente · Analítica avanzada · Gobernanza de IA
+:::
+
+::: {.small}
+Presentación del producto · Versión 0.6
+:::
+
+::: {.notes}
+**10 segundos.** FraudGuard Ops es una plataforma de asistencia a la investigación de fraude transaccional. Integra automatización, modelos, herramientas analíticas e inteligencia artificial con controles de gobernanza. Presentaremos la arquitectura, la innovación y los mecanismos que mantienen al analista en control.
+:::
+
+## Problema y propuesta de valor
+
+::: {.kicker}
+01 / Contexto de negocio
+:::
+
+::: {.tiles}
+::: {.tile}
+**Alertas**
+
+Priorizar casos entre múltiples señales de riesgo.
+:::
+::: {.tile}
+**Evidencia**
+
+Interpretar reglas, scores y patrones de comportamiento.
+:::
+::: {.tile}
+**Decisiones**
+
+Evaluar la incertidumbre y determinar cuándo se requiere revisión humana.
+:::
+:::
+
+::: {.band}
+**Propuesta de solución:** centralizar la detección, la investigación y la revisión humana en un mismo entorno.
+:::
+
+::: {.notes}
+**30 segundos.** Detectar una transacción sospechosa no es lo mismo que determinar que es fraudulenta. El analista necesita entender por qué fue marcada, qué evidencia existe y qué información falta. FraudGuard organiza ese flujo: recibe datos, aplica señales de riesgo, clasifica casos, genera reportes y permite investigar los resultados antes de tomar decisiones.
+:::
+
+## Ecosistema de agentes
+
+::: {.kicker}
+02 / Responsabilidades y autonomía
+:::
+
+```{=html}
+<div class="layer-label">01 · AGENTES OPERATIVOS</div><div class="tiles agent-four"><div class="tile"><strong>Ingesta</strong><div class="method">Determinista</div><p>Validación, seudonimización y segmentación.</p></div><div class="tile"><strong>Auditor</strong><div class="method">Determinista</div><p>Reglas de negocio, métricas y señales de riesgo.</p></div><div class="tile"><strong>Clasificador</strong><div class="method">Híbrido</div><p>Dictamen y escalamiento; LLM opcional en casos grises.</p></div><div class="tile"><strong>Sintetizador</strong><div class="method">Híbrido</div><p>Consolidación de evidencia e informes.</p></div></div><div class="layer-label">02 · AGENTES DE INVESTIGACIÓN Y ASISTENCIA</div><div class="tiles two research"><div class="tile"><strong>Investigator</strong><div class="method">Generativo · autonomía controlada</div><p>Planificación, selección de herramientas e investigación interactiva.</p></div><div class="tile"><strong>Fraud Resolution</strong><div class="method">Experimental · Shadow Mode</div><p>Evaluación de evidencia y recomendaciones de resolución.</p></div></div><div class="small">Clasificación funcional de los agentes; Resolution permanece experimental.</div>
+```
+
+::: {.notes}
+**40 segundos.** Los agentes operativos separan responsabilidades. Ingesta y Auditor ejecutan lógica determinista; Clasificador y Sintetizador combinan reglas con asistencia generativa opcional. Investigator selecciona herramientas autorizadas. Resolution evalúa recomendaciones experimentales sin alterar dictámenes.
+:::
+
+## Arquitectura del sistema
+
+::: {.kicker}
+03 / Integración de componentes
+:::
+
+```{=html}
+<div class="layer-label">01 · PROCESAMIENTO OPERATIVO</div><div class="pipeline layer-pipe"><div class="node">CSV<small>Datos transaccionales</small></div><span class="arrow">→</span><div class="node">Airflow<small>Orquestación</small></div><span class="arrow">→</span><div class="node">Pipeline de agentes<small>Ingesta · Auditor · Clasificador · Sintetizador</small></div></div><div class="arch-store">PostgreSQL · casos, resultados y evidencia &nbsp; | &nbsp; MLflow · experimentación y trazas</div><div class="layer-label">02 · INVESTIGACIÓN Y REVISIÓN</div><div class="pipeline layer-pipe"><div class="node">React<small>Analista / revisión humana</small></div><span class="arrow">↔</span><div class="node">FastAPI<small>Servicios y contexto autorizado</small></div><span class="arrow">↔</span><div class="node">Investigator<small>Planner / LLM</small></div><span class="arrow">↔</span><div class="node">Cliente ↔ servidor MCP<small>Herramientas de lectura</small></div></div><div class="arch-store">Herramientas → evidencia local y motores analíticos: Fraud DNA · Fraud Network · Fraud Memory</div><div class="arch-branch"><div><b>Fraud Resolution</b><small>Recomendaciones experimentales en Shadow Mode</small></div><span class="arrow">→</span><div><b>Human Review</b><small>Decisión bajo autoridad humana</small></div></div><div class="arch-store transversal">Controles transversales · permisos · privacidad · validación · presupuesto · auditoría</div>
+```
+
+::: {.notes}
+**50 segundos.** Airflow orquesta los cuatro agentes operativos. PostgreSQL persiste casos y MLflow registra experimentos y trazas. React y FastAPI conectan al analista con Investigator. El planner solicita herramientas mediante el cliente MCP; el servidor ejecuta consultas de lectura y devuelve evidencia local. Resolution opera experimentalmente y la revisión humana conserva su autoridad. Diagrama funcional simplificado.
+:::
+
+## Stack tecnológico y modelos de IA
+
+::: {.kicker}
+04 / Tecnologías y métodos por responsabilidad
+:::
+
+```{=html}
+<div class="layer-label">01 · MODELOS, ALGORITMOS Y HERRAMIENTAS</div><div class="tiles methods"><div class="tile"><strong>IA generativa · Investigator</strong><div class="method">DeepSeek · LangChain · OpenRouter</div><p>Planificación, Tool Calling y síntesis de evidencia.</p></div><div class="tile"><strong>Machine Learning</strong><div class="method">HistGradientBoosting · scikit-learn</div><p>Modelo supervisado conservado; scores sintéticos precalculados en demo.</p></div><div class="tile"><strong>Fraud DNA</strong><div class="method">Mediana · MAD · IQR · Robust Z</div><p>Perfilamiento conductual y desviaciones históricas.</p></div><div class="tile"><strong>Fraud Network</strong><div class="method">NetworkX · PageRank · Louvain</div><p>Centralidad, comunidades y vínculos compartidos.</p></div><div class="tile"><strong>Fraud Memory · RAG</strong><div class="method">multilingual-e5-small · Sentence Transformers · pgvector</div><p>Embeddings y recuperación documental.</p></div><div class="tile"><strong>Herramientas MCP</strong><div class="method">Tool Calling · Python</div><p>Consultas, distribuciones, coocurrencias y evidencia autorizada.</p></div></div><div class="layer-label">02 · INFRAESTRUCTURA Y SOPORTE</div><div class="tiles support"><div class="tile"><strong>Orquestación</strong><div class="method">Docker · Airflow · Python</div><p>Entorno y ejecución programada.</p></div><div class="tile"><strong>Aplicación</strong><div class="method">React · FastAPI · Pydantic</div><p>Interfaz, servicios y contratos.</p></div><div class="tile"><strong>Persistencia y observabilidad</strong><div class="method">PostgreSQL · MLflow</div><p>Datos, auditoría y experimentación.</p></div></div><div class="small">DNA, Network y Memory: alcance experimental. El modelo HGB no realiza inferencia predictiva en vivo en la demo.</div>
+```
+
+::: {.notes}
+**75 segundos.** DeepSeek es el LLM utilizado en las pruebas de Investigator; LangChain y OpenRouter integran el modelo. HistGradientBoosting es el modelo supervisado conservado, aunque la demo usa scores sintéticos precalculados. DNA utiliza estadística robusta; Network emplea centralidades, PageRank y Louvain. Memory recupera documentos mediante embeddings multilingual-e5-small y pgvector. MCP expone herramientas deterministas. Docker, Airflow, Python, React, FastAPI, Pydantic, PostgreSQL y MLflow proporcionan el soporte operativo. Fuentes: F12-B, F13, F15 y F16-C5E2.
+:::
+
+## Gobernanza y seguridad de IA
+
+::: {.kicker}
+05 / Controles transversales y defensa en profundidad
+:::
+
+```{=html}
+<div class="tiles gov-six"><div class="tile"><strong>01 · Seguridad y privacidad</strong><div class="method"></div><p>Roles · HMAC-SHA256 · alias temporales · minimización.</p></div><div class="tile"><strong>02 · Prompt Injection</strong><div class="method"></div><p>Campos permitidos · separación de datos e instrucciones.</p></div><div class="tile"><strong>03 · Control de alucinaciones</strong><div class="method"></div><p>Pydantic · referencias · cálculos locales · abstención.</p></div><div class="tile"><strong>04 · Autonomía y presupuesto</strong><div class="method"></div><p>Solo lectura · límites de llamadas, tokens, costo y tiempo.</p></div><div class="tile"><strong>05 · Trazabilidad</strong><div class="method"></div><p>Herramientas, versiones, latencia y costos.</p></div><div class="tile"><strong>06 · Validación</strong><div class="method"></div><p>Pruebas funcionales, adversariales y regresión.</p></div></div><div class="gov-core"><b>Guardrails distribuidos en la arquitectura</b><div class="guard-stages"><div><b>Input Guardrails</b><small>Antes del LLM · acceso y filtrado</small></div><div><b>Runtime Guardrails</b><small>Durante · herramientas y presupuesto</small></div><div><b>Output Guardrails</b><small>Después · estructura y evidencia</small></div></div><div class="pipeline layer-pipe"><div class="node">Entrada autorizada<small></small></div><span class="arrow">→</span><div class="node">LLM / Planner<small></small></div><span class="arrow">→</span><div class="node">Cliente ↔ servidor MCP<small></small></div><span class="arrow">→</span><div class="node">Validación<small></small></div><span class="arrow">→</span><div class="node">Respuesta o abstención<small></small></div></div><small>Auditoría y trazabilidad transversal durante todo el proceso</small></div><div class="gov-bottom"><div><b>Shadow Mode</b><small>Evaluación experimental sin modificar dictámenes operativos.</small></div><div><b>Human-in-the-Loop</b><small>Supervisión y autoridad humana en decisiones críticas.</small></div></div>
+```
+
+::: {.notes}
+**80 segundos.** Los controles se distribuyen antes, durante y después de la interacción con el LLM. Input: autenticación, roles, minimización y filtrado. Runtime: herramientas autorizadas, validación de argumentos y presupuesto. Output: Pydantic, referencias, consistencia y abstención. El LLM solicita herramientas; el cliente MCP comunica la llamada al servidor de solo lectura. Los cálculos son locales. Auditoría transversal registra acciones, costos y latencia. Shadow Mode permite experimentar sin cambiar dictámenes y HITL conserva supervisión humana. Las pruebas mitigan riesgos, no garantizan seguridad absoluta.
+:::
+
+## Demostración funcional
+
+::: {.kicker}
+06 / Aplicación y repositorio
+:::
+
+::: {.closing}
+::: {}
+::: {.hero style="font-size:1.75em"}
+Flujo operativo y revisión de casos
+:::
+
+::: {.rule}
+:::
+
+::: {.subtitle}
+Investigación asistida y revisión humana
+:::
+
+::: {.small}
+[github.com/vivianroca/fraudguard-ops](https://github.com/vivianroca/fraudguard-ops)
+:::
+:::
+::: {.qr}
+[![](assets/qr/github.png){fig-alt="QR al repositorio FraudGuard Ops"}](https://github.com/vivianroca/fraudguard-ops)
+
+Repositorio GitHub
+:::
+:::
+
+::: {.notes}
+**15 segundos.** Nuestra propuesta es ampliar la capacidad de investigación del analista sin eliminar su responsabilidad. Aquí termina la exposición de cinco minutos. Ahora mostraremos la aplicación en vivo, desde una ejecución hasta la consulta de evidencia y la revisión humana. El código y las instrucciones de reproducción están en el repositorio indicado. Verificar antes de entregar que el repositorio sea público y que el QR abra correctamente.
+:::

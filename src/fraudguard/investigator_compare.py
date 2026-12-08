@@ -141,6 +141,36 @@ def summarize_execution_records(records: list[dict[str, Any]]) -> dict[str, Any]
                         "No relationship between cases is inferred."]}
 
 
+def prioritize_execution_records(records: list[dict[str, Any]], limit: int = 5) -> dict[str, Any]:
+    """Return candidates ordered only by persisted operational priority, then persisted model score.
+
+    This is a retrieval ordering, not a new risk score or policy decision.
+    """
+    if not 1 <= limit <= 10:
+        return {"status": "INVALID_ARGUMENT", "evidence_refs": []}
+    priority_rank = {"Alta": 0, "High": 0, "Normal": 1, "Medium": 1,
+                     "Baja": 2, "Low": 2, "—": 3, None: 3}
+    ordered = sorted(records, key=lambda row: (
+        priority_rank.get(row.get("priority"), 3),
+        -(float(row["model_score"]) if isinstance(row.get("model_score"), (int, float)) else float("-inf")),
+        str(row.get("case_ref", ""))))[:limit]
+    ref = f"RUN-EV-PRIORITY-{limit:04d}"
+    candidates = [{"case_ref": row.get("case_ref"), "priority": row.get("priority"),
+        "model_score": row.get("model_score"), "rule_score": row.get("rule_score"),
+        "category": row.get("category"), "human_review": row.get("human_review"),
+        "rule_ids": sorted({str(item.get("rule_id")) for item in row.get("rules", [])
+                             if item.get("rule_id")}),
+        "evidence": [{"rule_id": item.get("rule_id"), "name": item.get("name"),
+                      "meaning": item.get("meaning"), "evidence": item.get("evidence")}
+                     for item in row.get("rules", []) if item.get("rule_id")][:10],
+        "evidence_ref": ref} for row in ordered]
+    return {"status": "AVAILABLE" if candidates else "UNAVAILABLE",
+        "scope": "AUTHORIZED_SELECTION", "ordering": "persisted_priority_then_model_score_desc",
+        "count": len(candidates), "candidates": candidates, "evidence_refs": [ref] if candidates else [],
+        "limitations": ["Candidates are ordered by stored fields; no new score or fraud conclusion is produced.",
+                        "Persisted priority and model score may be unavailable or stale."]}
+
+
 def _compact(value: Any) -> str:
     import json
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))[:350]

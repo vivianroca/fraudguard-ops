@@ -113,7 +113,7 @@ def span(nombre: str, activo_: bool, **entradas):
         safe_inputs = {k: v for k, v in entradas.items()
                        if k in {"run_id", "origen", "n_casos", "n_transacciones", "latencia_ms",
                                 "agente", "modelo_solicitado", "intento", "investigation_id",
-                                "herramienta", "case_ref"}
+                                "resolution_run_id", "recommendation_id", "herramienta", "case_ref", "stage_count"}
                        and isinstance(v, (str, int, float, bool, type(None)))}
         if safe_inputs:
             _seguro(lambda: s.set_inputs(safe_inputs))
@@ -127,8 +127,7 @@ def span(nombre: str, activo_: bool, **entradas):
 
 def salidas(s, **valores) -> None:
     if s is not None:
-        safe = {k: v for k, v in valores.items()
-                if k in {"estado", "n_casos", "n_transacciones", "latencia_ms", "llm_habilitado",
+        allowed = ({"estado", "n_casos", "n_transacciones", "latencia_ms", "llm_habilitado",
                          "fraud_dna_status", "fraud_dna_events", "fraud_dna_entities",
                          "fraud_dna_assessments", "fraud_dna_reason"}
                 | {"fraud_network_status", "fraud_network_events", "fraud_network_customers",
@@ -137,7 +136,13 @@ def salidas(s, **valores) -> None:
                    "investigator_status", "tool_calls", "http_requests", "logical_calls",
                    "investigation_id", "tool_status", "evidence_ref_count", "input_tokens",
                    "output_tokens", "reasoning_tokens", "cost_usd", "provider", "modelo_usado",
-                   "finish_reason"}
+                   "finish_reason", "intent", "topic_count", "has_prior_context", "status",
+                   "resolution_run_id", "recommendation_id",
+                   "selected_refs", "rendered_findings", "response_mode", "validation_code",
+                   "validation_error_type", "validation_loc", "performance_http_status",
+                   "performance_stage_count"})
+        safe = {k: v for k, v in valores.items()
+                if (k in allowed or k.startswith("performance_metric_"))
                 and isinstance(v, (str, int, float, bool, type(None)))}
         _seguro(lambda: s.set_outputs(safe))
 
@@ -164,6 +169,8 @@ def registrar_llm(run_id: str, agente: str, modelo_solicitado: str, intento: int
 
 def _seguro(f) -> None:
     try:
-        f()
+        from fraudguard.investigator_performance import measure
+        with measure("mlflow_export_enqueue"):
+            f()
     except Exception:  # noqa: BLE001
         log.debug("fallo menor de MLflow ignorado", exc_info=True)

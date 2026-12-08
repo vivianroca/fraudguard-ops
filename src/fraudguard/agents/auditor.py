@@ -21,7 +21,7 @@ from fraudguard import config, risk_model
 from fraudguard.agents.base import AgentError, BaseAgent
 from fraudguard.fraud_dna import (FraudDnaConfig, FraudDnaEngine, load_source, target_from_transaction,
                                  unavailable_output)
-from fraudguard.fraud_network import analyze_windows
+from fraudguard.fraud_network import analyze_and_persist_windows
 from fraudguard.schemas import (AuditorOutput, CasoAuditado, CasoSegmentado, FraudDnaEvent, FraudDnaRunOutput,
                                 Hallazgo, IngestaOutput, MetricasCaso, NetworkAvailability)
 
@@ -102,17 +102,13 @@ class AuditorAgent(BaseAgent[IngestaOutput, AuditorOutput]):
                 return NetworkAvailability(status="SOURCE_UNAVAILABLE", reason="empty_current_cut")
             tz = ZoneInfo(config.DNA_INPUT_TIMEZONE)
             as_of = min(ts.replace(tzinfo=tz) if ts.tzinfo is None else ts for ts in timestamps).astimezone(timezone.utc)
-            result = analyze_windows(
+            result = analyze_and_persist_windows(
                 events, manifest, as_of, enabled=True,
+                engine=self.audit.engine,
                 max_nodes=config.NETWORK_MAX_NODES, max_edges=config.NETWORK_MAX_EDGES,
                 max_runtime_seconds=config.NETWORK_MAX_RUNTIME_SECONDS,
                 max_response_bytes=config.NETWORK_MAX_RESPONSE_BYTES,
             )
-            if result.status == "AVAILABLE":
-                from fraudguard.fraud_network_store import persist_snapshot
-                for window in result.windows:
-                    if window.snapshot is not None:
-                        persist_snapshot(self.audit.engine, window.snapshot)
             return result
         except Exception:
             # Graph failures remain isolated from rules, scores, category and HITL.
@@ -121,14 +117,17 @@ class AuditorAgent(BaseAgent[IngestaOutput, AuditorOutput]):
     @staticmethod
     def _log_network_metrics(result: NetworkAvailability) -> None:
         from fraudguard import observabilidad
-        snapshots = [window.snapshot for window in result.windows if window.snapshot is not None]
         with observabilidad.span("fraud_network_shadow", observabilidad.activo(),
                                  agente="fraud_network", version_modelo="fraud-network-features-v1") as span:
             observabilidad.salidas(span, fraud_network_status=result.status,
                                     fraud_network_events=result.events_seen,
                                     fraud_network_customers=result.customers_seen,
-                                    fraud_network_nodes=sum(len(s.nodes) for s in snapshots),
-                                    fraud_network_edges=sum(len(s.edges) for s in snapshots),
+                                    fraud_network_nodes=sum((len(window.snapshot.nodes)
+                                        if window.snapshot is not None else window.snapshot_node_count or 0)
+                                        for window in result.windows),
+                                    fraud_network_edges=sum((len(window.snapshot.edges)
+                                        if window.snapshot is not None else window.snapshot_edge_count or 0)
+                                        for window in result.windows),
                                     fraud_network_reason=result.reason)
 
     def _fraud_dna(self, data: IngestaOutput) -> FraudDnaRunOutput:

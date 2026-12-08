@@ -11,13 +11,25 @@ from pydantic import Field
 
 from fraudguard import config
 from fraudguard.schemas import SharedEntitiesResult
+from fraudguard.investigator_analytics import (ANALYTICAL_TOOL_NAMES, RiskGroupSelector,
+    compare_risk_groups as analytics_compare_risk_groups,
+    get_common_rule_patterns as analytics_common_rule_patterns,
+    get_risk_group_profile as analytics_risk_group_profile,
+    get_rule_cooccurrence as analytics_rule_cooccurrence,
+    get_score_distribution as analytics_score_distribution)
 
 TOOL_NAMES = (
     "get_case", "get_case_evidence", "get_behavior_profile", "get_behavior_changes",
     "get_network_metrics", "get_shared_entities", "get_entity_neighborhood",
     "get_community", "find_relationship_path", "get_data_availability", "search_fraud_memory",
     "get_selected_case_summaries", "compare_selected_cases", "get_selected_case_evidence",
-    "get_execution_summary", "get_execution_case_details",
+    "get_execution_summary", "get_execution_case_details", "get_execution_priority_candidates",
+    "get_risk_group_profile", "compare_risk_groups", "get_common_rule_patterns",
+    "get_rule_cooccurrence", "get_score_distribution", "get_resolution_summary",
+    "get_resolution_candidates", "explain_resolution", "get_resolution_blockers",
+    "get_resolution_distribution", "compare_resolution_groups",
+    "compare_resolution_policies", "get_resolution_generative_impact",
+    "get_resolution_performance",
 )
 
 
@@ -57,7 +69,8 @@ def create_server(context: dict[str, Any]) -> FastMCP:
         return value
 
     def authorized_case_refs(refs: list[str]) -> bool:
-        allowed = execution_aliases if execution_scope else set(selected_case_aliases)
+        allowed = set(context["resolution_case_scope"]) if "resolution_case_scope" in context else (
+            execution_aliases if execution_scope else set(selected_case_aliases))
         return (isinstance(refs, list) and 1 <= len(refs) <= 20
                 and len(set(refs)) == len(refs)
                 and all(isinstance(ref, str) and ref in allowed for ref in refs))
@@ -106,10 +119,41 @@ def create_server(context: dict[str, Any]) -> FastMCP:
 
     @server.tool()
     def get_selected_case_evidence(case_refs: Annotated[list[str], Field(min_length=1, max_length=20)],
-                                   ctx: Context) -> dict[str, Any]:
-        """Read rule evidence for one or more aliases inside the authorized case selection. Each row preserves its case alias and verifiable CMP-EV reference. Does not reinterpret business decisions, expose persistent IDs, or establish fraud. Read-only, maximum 20 cases/8 KiB; request smaller subsets if the response limit is reached."""
-        if not strict_args(ctx, {"case_refs"}) or not authorized_case_refs(case_refs):
+                                   source: Literal["operational_case", "risk_model", "operational_rules",
+                                       "human_review", "fraud_dna", "fraud_network"] | None = None,
+                                   offset: Annotated[int, Field(ge=0, le=1000)] = 0,
+                                   limit: Annotated[int, Field(ge=1, le=4)] = 4,
+                                   ctx: Context = None) -> dict[str, Any]:
+        """Retrieve authorized case evidence in pages of at most four records. Optional source filters to
+        operational_case, risk_model, operational_rules, human_review, fraud_dna or fraud_network. Each
+        record preserves its case alias, source, as-of, provenance, limitations and exact evidence reference.
+        Use offset/limit and continue while has_more=true; no rows are silently truncated. If selecting a
+        top_n/top_percentile group, supply top_by=model_score or rule_score. Read-only; maximum 8 KiB."""
+        if not strict_args(ctx, {"case_refs", "source", "offset", "limit"}) or not authorized_case_refs(case_refs):
             return {"status": "OUT_OF_SCOPE", "reason": "case_alias_not_authorized", "evidence_refs": []}
+        resolution_catalog = context.get("resolution_evidence_by_case")
+        if isinstance(resolution_catalog, dict):
+            flattened = []
+            for ref in case_refs:
+                for item in resolution_catalog.get(ref, []):
+                    if source is not None and item.get("source") != source:
+                        continue
+                    flattened.append({"case_ref": ref, "evidence_ref": item.get("evidence_ref"),
+                        "source": item.get("source"), "summary": item.get("summary"),
+                        "observed_at": item.get("observed_at"), "window": item.get("window"),
+                        "metrics": item.get("metrics", {}), "limitations": item.get("limitations", []),
+                        "provenance": item.get("provenance"),
+                        "component_version": item.get("component_version")})
+            page = flattened[offset:offset + limit]
+            next_offset = offset + len(page)
+            result = {"status": "AVAILABLE" if flattened else "EMPTY", "cases_requested": case_refs,
+                "source_filter": source, "total_count": len(flattened), "offset": offset,
+                "returned_count": len(page), "has_more": next_offset < len(flattened),
+                "next_offset": next_offset if next_offset < len(flattened) else None,
+                "evidence": page, "evidence_refs": [item["evidence_ref"] for item in page],
+                "limitations": ["Only compatible, server-built evidence is returned.",
+                                "Evidence from one case cannot support another case."]}
+            return bounded(result)
         by_alias = {row["case_ref"]: row for row in case_records}
         if not by_alias:
             return {"status": "UNAVAILABLE", "reason": "case_evidence_unavailable", "evidence_refs": []}
@@ -153,6 +197,371 @@ def create_server(context: dict[str, Any]) -> FastMCP:
                  "evidence_ref": f"CMP-EV-{alias}"} for alias in case_refs]
         return bounded({"status": "AVAILABLE", "cases": rows,
                         "evidence_refs": [row["evidence_ref"] for row in rows]})
+
+    @server.tool()
+    def get_execution_priority_candidates(limit: Annotated[int, Field(ge=1, le=10)],
+                                          ctx: Context) -> dict[str, Any]:
+        """Return up to ten cases from the authorized execution or selection, ordered by their already-persisted operational priority and then model score. Includes the stored category, HITL state, rules and evidence. This is an investigation shortlist, not a new score, policy, or fraud confirmation. Read-only; do not treat missing fields as zero."""
+        if not strict_args(ctx, {"limit"}):
+            return {"status": "REJECTED", "reason": "unexpected_arguments", "evidence_refs": []}
+        if not (execution_scope or selected_case_aliases):
+            return {"status": "OUT_OF_SCOPE", "reason": "execution_or_selection_not_authorized",
+                    "evidence_refs": []}
+        if not 1 <= limit <= 10 or not case_records:
+            return {"status": "UNAVAILABLE", "reason": "priority_source_unavailable",
+                    "evidence_refs": []}
+        from fraudguard.investigator_compare import prioritize_execution_records
+        result = bounded(prioritize_execution_records(case_records, limit))
+        # Details remain read-only and case-scoped; only aliases actually returned
+        # by this tool become eligible for a later get_execution_case_details call.
+        if result.get("status") == "AVAILABLE":
+            allowed_aliases = execution_aliases if execution_scope else set(selected_case_aliases)
+            disclosed_execution_aliases.update(item.get("case_ref") for item in
+                result.get("candidates", []) if isinstance(item, dict)
+                and item.get("case_ref") in allowed_aliases)
+        return result
+
+    def analytical_scope(ctx: Context, allowed: set[str]) -> dict[str, Any] | None:
+        if not strict_args(ctx, allowed):
+            return {"status": "REJECTED", "reason": "unexpected_arguments", "evidence_refs": []}
+        if not (execution_scope or len(selected_case_aliases) > 1) or not case_records:
+            return {"status": "OUT_OF_SCOPE", "reason": "population_analysis_requires_execution_or_case_selection",
+                    "evidence_refs": []}
+        return None
+
+    def analytical_result(value: dict[str, Any]) -> dict[str, Any]:
+        # Analytics are atomic evidence: never truncate a structured population result.
+        maximum = min(6000, config.INVESTIGATOR_MAX_RESULT_BYTES)
+        if len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > maximum:
+            return {"status": "LIMIT_EXCEEDED", "reason": "analytical_result_byte_limit",
+                    "maximum_bytes": maximum, "evidence_refs": []}
+        return value
+
+    def resolution_guard(ctx: Context, allowed: set[str]) -> dict[str, Any] | None:
+        if not context.get("resolution_run_id"):
+            return {"status": "UNAVAILABLE", "reason": "resolution_context_not_selected", "evidence_refs": []}
+        if not strict_args(ctx, allowed):
+            return {"status": "REJECTED", "reason": "unexpected_arguments", "evidence_refs": []}
+        if not isinstance(context.get("resolution_recommendations"), list):
+            return {"status": "UNAVAILABLE", "reason": "resolution_data_unavailable", "evidence_refs": []}
+        return None
+
+    def resolution_ref(alias: str) -> str:
+        if alias == "$RUN": return context.get("resolution_run_evidence_ref", "")
+        return context.get("resolution_ref_by_case", {}).get(alias, "")
+
+    def resolution_signal_code(value: Any) -> str:
+        if isinstance(value, str): return value
+        if isinstance(value, dict) and isinstance(value.get("code"), str): return value["code"]
+        return "residual_risk_signal"
+
+    @server.tool()
+    def get_resolution_summary(ctx: Context) -> dict[str, Any]:
+        """Summarize the explicitly selected, owner-authorized Resolution run. Reports actions, deterministic/generative coverage, proposal validation, policy and status. Experimental recommendations do not change operational decisions; read-only."""
+        denied = resolution_guard(ctx, set())
+        if denied: return denied
+        recs = context["resolution_recommendations"]
+        counts: dict[str, int] = {}
+        for row in recs: counts[row["action"]] = counts.get(row["action"], 0) + 1
+        origins = {}
+        for row in recs:
+            key = row.get("recommendation_origin", "DETERMINISTIC_ONLY")
+            origins[key] = origins.get(key, 0) + 1
+        validation = {}
+        for row in recs:
+            key = row.get("proposal_validation_status", "NOT_PROPOSED")
+            validation[key] = validation.get(key, 0) + 1
+        payload = context.get("resolution_run_summary", {})
+        return {"status": "AVAILABLE", "resolution_run_id": context["resolution_run_id"],
+            "operational_run_id": payload.get("operational_run_id"), "run_status": payload.get("status"),
+            "total_cases": context.get("resolution_scope_case_count", len(recs)), "processed_cases": len(recs),
+            "recommendation_distribution": counts,
+            "deterministic_coverage": sum(x.get("deterministic_action") is not None for x in recs),
+            "generative_coverage": sum(x.get("recommendation_origin") != "DETERMINISTIC_ONLY" for x in recs),
+            "proposal_validation": validation, "origins": origins,
+            "policy_version": payload.get("policy_version"), "policy_profile": payload.get("policy_profile"),
+            "shadow_mode": True, "evidence_refs": [resolution_ref("$RUN"), *[resolution_ref(x["case_ref"]) for x in recs[:19]]],
+            "limitations": ["Recommendations are experimental; human decision remains required."]}
+
+    @server.tool()
+    def get_resolution_candidates(action: Literal["CLOSURE_CANDIDATE", "CONTINUE_INVESTIGATION",
+            "PRIORITY_ESCALATION", "ABSTAIN"] | None = None,
+            category: str | None = None, origin: Literal["DETERMINISTIC_ONLY", "GENERATIVE_ENRICHED",
+            "GENERATIVE_ACTION_CHANGED", "GENERATIVE_REJECTED", "GENERATIVE_UNAVAILABLE"] | None = None,
+            validation_status: Literal["NOT_PROPOSED", "ACCEPTED", "REJECTED", "UNAVAILABLE"] | None = None,
+            priority: Literal["Alta", "Media", "Baja"] | None = None,
+            score_type: Literal["model_score", "rule_score"] = "model_score",
+            score_min: Annotated[float, Field(ge=0, le=1)] | None = None,
+            score_max: Annotated[float, Field(ge=0, le=1)] | None = None,
+            offset: Annotated[int, Field(ge=0, le=10000)] = 0,
+            limit: Annotated[int, Field(ge=1, le=20)] = 10, ctx: Context = None) -> dict[str, Any]:
+        """Filter and page persisted recommendations in this authorized Resolution run. Filters are exact allowlisted values; max 20 rows. Results are recommendations, not operational status or decisions."""
+        denied = resolution_guard(ctx, {"action", "category", "origin", "validation_status", "priority",
+            "score_type", "score_min", "score_max", "offset", "limit"})
+        if denied: return denied
+        if category is not None and len(category) > 40:
+            return {"status": "INVALID_ARGUMENT", "reason": "category_filter_invalid", "evidence_refs": []}
+        if score_min is not None and score_max is not None and score_min > score_max:
+            return {"status": "INVALID_ARGUMENT", "reason": "score_range_invalid", "evidence_refs": []}
+        all_rows = context["resolution_recommendations"]
+        def metric(row, key):
+            return next((e.get("metrics", {}).get(key) for e in [*row.get("favorable_evidence", []),
+                *row.get("contradictory_evidence", [])] if e.get("metrics", {}).get(key) is not None), None)
+        rows = [r for r in all_rows if (action is None or r.get("action") == action)
+            and (category is None or r.get("operational_category") == category)
+            and (origin is None or r.get("recommendation_origin") == origin)
+            and (validation_status is None or r.get("proposal_validation_status") == validation_status)
+            and (priority is None or metric(r, "priority") == priority)
+            and (score_min is None or (isinstance(metric(r, score_type), (int, float)) and metric(r, score_type) >= score_min))
+            and (score_max is None or (isinstance(metric(r, score_type), (int, float)) and metric(r, score_type) <= score_max))]
+        page = rows[offset:offset+limit]
+        return {"status": "AVAILABLE", "total": len(rows), "offset": offset,
+            "returned": len(page), "has_more": offset+len(page) < len(rows),
+            "items": [{"case_ref": r["case_ref"], "action": r["action"],
+                "operational_category": r["operational_category"],
+                "operational_priority": metric(r, "priority"),
+                "model_score": metric(r, "model_score"), "rule_score": metric(r, "rule_score"),
+                "human_review_required": metric(r, "human_review_required"),
+                "deterministic_action": r.get("deterministic_action"),
+                "origin": r.get("recommendation_origin"),
+                "proposal_validation_status": r.get("proposal_validation_status"),
+                "evidence_ref": resolution_ref(r["case_ref"])} for r in page],
+            "evidence_refs": [resolution_ref(r["case_ref"]) for r in page]}
+
+    @server.tool()
+    def explain_resolution(case_ref: Annotated[str, Field(min_length=9, max_length=9,
+            pattern=r"^CASE-\d{4}$")], *, ctx: Context) -> dict[str, Any]:
+        """Explain one persisted Resolution recommendation only when its CASE alias is within the current Investigator selection/run. Includes baseline, validated proposal, evidence, contradictions, residual risk and limitations. Read-only."""
+        denied = resolution_guard(ctx, {"case_ref"})
+        if denied: return denied
+        if case_ref not in set(context.get("resolution_case_scope", [])):
+            return {"status": "OUT_OF_SCOPE", "reason": "case_not_in_current_investigation_scope", "evidence_refs": []}
+        item = next((r for r in context["resolution_recommendations"] if r.get("case_ref") == case_ref), None)
+        if item is None: return {"status": "UNAVAILABLE", "reason": "recommendation_not_persisted", "evidence_refs": []}
+        keys = ("case_ref", "operational_category", "action", "deterministic_action", "deterministic_rationale",
+            "generative_proposed_action", "generative_rationale", "proposal_validation_status",
+            "proposal_rejection_reasons", "recommendation_origin", "rationale", "facts", "inferences",
+            "favorable_evidence", "contradictory_evidence", "residual_risk_signals", "information_limitations",
+            "available_sources", "unavailable_sources", "abstention_reason", "human_review_still_required")
+        result = {key: item.get(key) for key in keys}
+        result["evidence_refs"] = sorted({e.get("evidence_ref") for e in [*item.get("favorable_evidence", []),
+            *item.get("contradictory_evidence", [])] if e.get("evidence_ref")})
+        result["evidence_refs"] = [resolution_ref(case_ref)]
+        return bounded({"status": "AVAILABLE", **result})
+
+    @server.tool()
+    def get_resolution_blockers(ctx: Context) -> dict[str, Any]:
+        """Aggregate persisted rejection reasons and evidence limitations for the authorized Resolution run. Separates reported codes; absence of a source is not adverse evidence. Read-only."""
+        denied = resolution_guard(ctx, set())
+        if denied: return denied
+        rejection: dict[str, int] = {}
+        missing: dict[str, int] = {}
+        residual: dict[str, int] = {}
+        action_counts: dict[str, int] = {}
+        for r in context["resolution_recommendations"]:
+            action_counts[r.get("action", "unknown")] = action_counts.get(r.get("action", "unknown"), 0)+1
+            for code in r.get("proposal_rejection_reasons", []): rejection[code] = rejection.get(code, 0)+1
+            for code in r.get("information_limitations", []): missing[code] = missing.get(code, 0)+1
+            for value in r.get("residual_risk_signals", []):
+                code = resolution_signal_code(value)
+                residual[code] = residual.get(code, 0)+1
+        return {"status": "AVAILABLE", "case_count": len(context["resolution_recommendations"]),
+            "proposal_rejection_frequencies": rejection, "information_limitation_frequencies": missing,
+            "residual_risk_frequencies": residual, "recommendation_distribution": action_counts,
+            "evidence_refs": [resolution_ref("$RUN"), *[resolution_ref(r["case_ref"])
+                for r in context["resolution_recommendations"][:19]]],
+            "limitations": ["A missing or unavailable source does not itself constitute negative evidence."]}
+
+    @server.tool()
+    def get_resolution_distribution(ctx: Context) -> dict[str, Any]:
+        """Return compact descriptive recommendation/origin/action distributions and available evidence source coverage. Does not treat scores as probabilities or associations as causes. Read-only."""
+        denied = resolution_guard(ctx, set())
+        if denied: return denied
+        rows = context["resolution_recommendations"]
+        rule_counts = {}
+        rule_pairs = {}
+        categories, priorities, hitl = {}, {}, {}
+        for row in rows:
+            case_rules = {e.get("metrics", {}).get("rule_id") for e in
+                [*row.get("favorable_evidence", []), *row.get("contradictory_evidence", [])]
+                if e.get("source") == "operational_rules" and e.get("metrics", {}).get("rule_id")}
+            for rule_id in case_rules: rule_counts[rule_id] = rule_counts.get(rule_id, 0)+1
+            ordered_rules = sorted(case_rules)
+            for index, left in enumerate(ordered_rules):
+                for right in ordered_rules[index+1:]:
+                    pair = f"{left}+{right}"
+                    rule_pairs[pair] = rule_pairs.get(pair, 0)+1
+            metrics = {key: value for e in [*row.get("favorable_evidence", []),
+                *row.get("contradictory_evidence", [])] for key, value in e.get("metrics", {}).items()}
+            for key, target in (("category", categories), ("priority", priorities)):
+                if metrics.get(key) is not None: target[str(metrics[key])] = target.get(str(metrics[key]), 0)+1
+            if metrics.get("human_review_required") is not None:
+                label = "required" if metrics["human_review_required"] else "not_required"
+                hitl[label] = hitl.get(label, 0)+1
+        return {"status": "AVAILABLE", "case_count": len(rows),
+            "actions": dict(__import__("collections").Counter(r.get("action") for r in rows)),
+            "origins": dict(__import__("collections").Counter(r.get("recommendation_origin") for r in rows)),
+            "score_by_action": {a: __import__("fraudguard.resolution_analytics", fromlist=["_stats"])._stats([
+                next((e.get("metrics", {}).get("model_score") for e in [*r.get("favorable_evidence", []),
+                    *r.get("contradictory_evidence", [])] if isinstance(e.get("metrics", {}).get("model_score"), (int, float))), None)
+                for r in rows if r.get("action") == a]) for a in sorted({r.get("action") for r in rows})},
+            "rule_score_by_action": {a: __import__("fraudguard.resolution_analytics", fromlist=["_stats"])._stats([
+                next((e.get("metrics", {}).get("rule_score") for e in [*r.get("favorable_evidence", []),
+                    *r.get("contradictory_evidence", [])] if isinstance(e.get("metrics", {}).get("rule_score"), (int, float))), None)
+                for r in rows if r.get("action") == a]) for a in sorted({r.get("action") for r in rows})},
+            "evidence_sources": dict(__import__("collections").Counter(e.get("source") for r in rows
+                for e in [*r.get("favorable_evidence", []), *r.get("contradictory_evidence", [])])),
+            "rule_case_frequency": rule_counts,
+            "rule_cooccurrence_case_frequency": dict(sorted(rule_pairs.items(), key=lambda item: (-item[1], item[0]))[:20]),
+            "category_distribution": categories, "priority_distribution": priorities,
+            "human_review_distribution": hitl,
+            "evidence_refs": [resolution_ref("$RUN"), *[resolution_ref(r["case_ref"]) for r in rows[:19]]],
+            "limitations": ["Descriptive statistics only; missing metrics remain unavailable."]}
+
+    @server.tool()
+    def compare_resolution_groups(group_a: Annotated[list[str], Field(min_length=1, max_length=20)],
+            group_b: Annotated[list[str], Field(min_length=1, max_length=20)] | None = None,
+            ctx: Context = None) -> dict[str, Any]:
+        """Compare groups of authorized CASE aliases by recommendation action, policy origin, rule evidence and residual-risk codes. Groups must be disjoint and drawn from this investigation selection. Descriptive, not causal."""
+        denied = resolution_guard(ctx, {"group_a", "group_b"})
+        if denied: return denied
+        allowed = set(context.get("resolution_case_scope", []))
+        locked_groups = context.get("resolution_groups")
+        if locked_groups is not None and (
+                set(group_a) != set(locked_groups.get("group_a", [])) or
+                group_b is None or set(group_b) != set(locked_groups.get("group_b", []))):
+            return {"status": "OUT_OF_SCOPE", "reason": "resolution_groups_do_not_match_user_selection",
+                    "evidence_refs": []}
+        if (not set(group_a) <= allowed or (group_b is not None and not set(group_b) <= allowed)
+                or (group_b is not None and set(group_a) & set(group_b))):
+            return {"status": "OUT_OF_SCOPE", "reason": "resolution_group_out_of_scope", "evidence_refs": []}
+        if len(set(group_a)) != len(group_a) or (group_b is not None and len(set(group_b)) != len(group_b)):
+            return {"status": "INVALID_ARGUMENT", "reason": "duplicate_case_alias", "evidence_refs": []}
+        by_case = {r["case_ref"]: r for r in context["resolution_recommendations"]}
+        def agg(refs):
+            rows = [by_case[ref] for ref in refs if ref in by_case]
+            rule_frequency, categories, priorities, hitl, evidence_coverage = {}, {}, {}, {}, {}
+            for row in rows:
+                evs = [*row.get("favorable_evidence", []), *row.get("contradictory_evidence", [])]
+                for rule_id in {e.get("metrics", {}).get("rule_id") for e in evs
+                                if e.get("source") == "operational_rules" and e.get("metrics", {}).get("rule_id")}:
+                    rule_frequency[rule_id] = rule_frequency.get(rule_id, 0)+1
+                metrics = {key: value for e in evs for key, value in e.get("metrics", {}).items()}
+                for key, target in (("category", categories), ("priority", priorities)):
+                    if metrics.get(key) is not None: target[str(metrics[key])] = target.get(str(metrics[key]), 0)+1
+                if metrics.get("human_review_required") is not None:
+                    label = "required" if metrics["human_review_required"] else "not_required"
+                    hitl[label] = hitl.get(label, 0)+1
+                for source in {e.get("source") for e in evs if e.get("source")}:
+                    evidence_coverage[source] = evidence_coverage.get(source, 0)+1
+            return {"count": len(rows), "actions": dict(__import__("collections").Counter(r.get("action") for r in rows)),
+                "origins": dict(__import__("collections").Counter(r.get("recommendation_origin") for r in rows)),
+                "rule_case_frequency": rule_frequency, "category_distribution": categories,
+                "priority_distribution": priorities, "human_review_distribution": hitl,
+                "evidence_source_coverage": evidence_coverage,
+                "contradictory_evidence_cases": sum(bool(r.get("contradictory_evidence")) for r in rows),
+                "residual_risk": dict(__import__("collections").Counter(resolution_signal_code(c)
+                    for r in rows for c in r.get("residual_risk_signals", []))),
+                "evidence_refs": [resolution_ref(r["case_ref"]) for r in rows]}
+        return {"status": "AVAILABLE", "group_a": agg(group_a),
+            "group_b": agg(group_b) if group_b is not None else None,
+            "limitations": ["Group differences are descriptive, not causal."]}
+
+    @server.tool()
+    def compare_resolution_policies(ctx: Context) -> dict[str, Any]:
+        """Return a read-only STRICT/BALANCED/FLEXIBLE simulation previously computed over the same authorized source snapshot. It does not change persisted recommendations or operational state."""
+        denied = resolution_guard(ctx, set())
+        if denied: return denied
+        result = context.get("resolution_policy_comparison")
+        if not isinstance(result, dict): return {"status": "UNAVAILABLE", "reason": "policy_simulation_unavailable"}
+        return {**result, "evidence_refs": [resolution_ref("$RUN"), *[resolution_ref(r["case_ref"])
+            for r in context["resolution_recommendations"][:19]]]}
+
+    @server.tool()
+    def get_resolution_generative_impact(ctx: Context) -> dict[str, Any]:
+        """Summarize accepted/rejected/unavailable generative proposals, action changes and explanation enrichment for this run. Enrichment is not new evidence unless new validated references are present. Read-only."""
+        denied = resolution_guard(ctx, set())
+        if denied: return denied
+        from fraudguard.resolution_analytics import generative_impact_from_rows
+        return {"status": "AVAILABLE", **generative_impact_from_rows(context["resolution_recommendations"])}
+
+    @server.tool()
+    def get_resolution_performance(ctx: Context) -> dict[str, Any]:
+        """Read sanitized run performance metrics, HTTP/tool/token/cost values and trace correlation for the authorized Resolution run. Missing values stay unavailable. Read-only."""
+        denied = resolution_guard(ctx, set())
+        if denied: return denied
+        return {"status": "AVAILABLE", **context.get("resolution_run_summary", {}),
+            "evidence_refs": [resolution_ref("$RUN"), *[resolution_ref(r["case_ref"])
+                for r in context["resolution_recommendations"][:19]]]}
+
+    @server.tool()
+    def get_risk_group_profile(group: RiskGroupSelector, ctx: Context) -> dict[str, Any]:
+        """Compute a compact descriptive profile over the complete authorized execution or selected cases. Exact allowlisted filters: persisted priority/category/HITL and score ranges; top-N/percentile requires explicit model_score or rule_score criterion. Returns population/group counts, coverage, score distributions, rule case frequencies, categories, transactions and HITL. Group calculations are not capped by the 10-case display shortlist. Scores are not calibrated fraud probabilities; read-only, no arbitrary expressions."""
+        denied = analytical_scope(ctx, {"group"})
+        if denied: return denied
+        try:
+            return analytical_result(analytics_risk_group_profile(case_records, group,
+                context.get("evidence_namespace", "")))
+        except (ValueError, TypeError):
+            return {"status": "INVALID_ARGUMENT", "reason": "group_selector_invalid", "evidence_refs": []}
+
+    @server.tool()
+    def compare_risk_groups(group_a: RiskGroupSelector, group_b: RiskGroupSelector | None = None,
+                            complement: bool = False,
+                            dimensions: Annotated[list[Literal["scores", "rules", "categories",
+                                "priorities", "human_review", "coverage"]],
+                                Field(min_length=1, max_length=6)] | None = None,
+                            rule_offset: Annotated[int, Field(ge=0, le=5000)] = 0,
+                            rule_limit: Annotated[int, Field(ge=1, le=20)] = 20,
+                            ctx: Context = None) -> dict[str, Any]:
+        """Compare the complete authorized groups (never a shortlist) using a compact response. Optional dimensions select scores, rules, categories, priorities, human_review and coverage; omitted means all. Score summaries retain min/max, mean/median, type-7 quartiles, IQR, sample deviation and missing counts. Rule output is compact and paged with rule_offset/rule_limit; total, offset and has_more are explicit, and each page has an independent evidence digest. Denominators, missingness and descriptive limitations are preserved. Shared data is not causality or fraud evidence. Read-only; strict selectors only."""
+        denied = analytical_scope(ctx, {"group_a", "group_b", "complement", "dimensions",
+                                        "rule_offset", "rule_limit"})
+        if denied: return denied
+        try:
+            return analytical_result(analytics_compare_risk_groups(case_records, group_a, group_b,
+                complement, context.get("evidence_namespace", ""), dimensions,
+                rule_offset, rule_limit))
+        except (ValueError, TypeError):
+            return {"status": "INVALID_ARGUMENT", "reason": "group_selector_invalid", "evidence_refs": []}
+
+    @server.tool()
+    def get_common_rule_patterns(group: RiskGroupSelector, top_k: Annotated[int, Field(ge=1, le=30)] = 15,
+                                 reference_group: RiskGroupSelector | None = None,
+                                 ctx: Context = None) -> dict[str, Any]:
+        """Count each activated rule once per case for the full authorized population or a filtered group. Returns absolute and relative case frequency, explicit denominator and at most five example aliases per rule; optional reference group adds rate differences. Not transaction/customer counts or fraud confirmation. Read-only; compact output."""
+        denied = analytical_scope(ctx, {"group", "top_k", "reference_group"})
+        if denied: return denied
+        try:
+            return analytical_result(analytics_common_rule_patterns(case_records, group,
+                reference_group, top_k, context.get("evidence_namespace", "")))
+        except (ValueError, TypeError):
+            return {"status": "INVALID_ARGUMENT", "reason": "group_selector_invalid", "evidence_refs": []}
+
+    @server.tool()
+    def get_rule_cooccurrence(group: RiskGroupSelector, min_cases: Annotated[int, Field(ge=1, le=5000)] = 2,
+                              max_pairs: Annotated[int, Field(ge=1, le=30)] = 15,
+                              ctx: Context = None) -> dict[str, Any]:
+        """Calculate rule pairs co-occurring in the same cases across the authorized population/group. Returns joint counts, support, directional confidence, lift and marginal case frequencies; minimum support and pair limit are explicit. Small samples are flagged. Co-occurrence is descriptive, not causal or confirmation of fraud. Read-only."""
+        denied = analytical_scope(ctx, {"group", "min_cases", "max_pairs"})
+        if denied: return denied
+        try:
+            return analytical_result(analytics_rule_cooccurrence(case_records, group,
+                min_cases, max_pairs, context.get("evidence_namespace", "")))
+        except (ValueError, TypeError):
+            return {"status": "INVALID_ARGUMENT", "reason": "group_selector_invalid", "evidence_refs": []}
+
+    @server.tool()
+    def get_score_distribution(metric: Literal["model_score", "rule_score"],
+                               group: RiskGroupSelector | None = None, *, ctx: Context) -> dict[str, Any]:
+        """Describe the persisted model_score or rule_score over the full authorized execution/selection or an exact filtered group. Includes available/missing counts, min/max, mean, median, sample standard deviation, type-7 percentiles, IQR and compact histogram. Missing is never zero; a score is not automatically a probability. Read-only."""
+        denied = analytical_scope(ctx, {"metric", "group"})
+        if denied: return denied
+        try:
+            return analytical_result(analytics_score_distribution(case_records, metric, group,
+                context.get("evidence_namespace", "")))
+        except (ValueError, TypeError):
+            return {"status": "INVALID_ARGUMENT", "reason": "score_selector_invalid", "evidence_refs": []}
 
     def dna_profile(alias: str, days: int | None = None) -> dict[str, Any]:
         profiles = context.get("dna_profiles", {})

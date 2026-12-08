@@ -7,8 +7,10 @@ antes de tocar el transporte subyacente. No registra URL, headers ni cuerpos.
 from __future__ import annotations
 
 import contextvars
+from email.utils import parsedate_to_datetime
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -16,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 import httpx
+from fraudguard.investigator_performance import measure as measure_performance
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +42,14 @@ class HttpRequestBudget:
     _responses_ok: int = 0
     _guardrails: int = 0
     _reason: Optional[str] = None
+    _last_response: dict = field(default_factory=dict, repr=False)
+    event_sink: object | None = field(default=None, repr=False)
+
+    def emit_event(self, event: str, **fields) -> None:
+        sink = self.event_sink
+        if sink is not None:
+            # A durable journal failure must stop the request before it reaches the network.
+            sink({"event": event, **fields})
 
     def reserve(self) -> int:
         """Reserva atómicamente una emisión HTTP y devuelve su ordinal."""
@@ -58,29 +69,67 @@ class HttpRequestBudget:
             self._reserved += 1
             return self._reserved
 
-    def mark_emitted(self) -> int:
+    def mark_emitted(self, *, deadline_reserve_seconds: float = 0.0) -> int:
         """Marca el handoff al transporte, justo antes de su llamada real."""
         with self._lock:
             if self._cancelled.is_set():
                 self._guardrails += 1
                 raise RequestBudgetExceeded(self._reason or "cancelled")
-            if time.monotonic() >= self.deadline:
-                self._reason = "global_deadline"
-                self._cancelled.set()
+            if time.monotonic() >= self.deadline - max(0.0, deadline_reserve_seconds):
                 self._guardrails += 1
-                raise RequestBudgetExceeded("global_deadline")
+                if not deadline_reserve_seconds:
+                    self._reason = "global_deadline"
+                    self._cancelled.set()
+                raise RequestBudgetExceeded("final_synthesis_deadline_reserve" if deadline_reserve_seconds
+                                             else "global_deadline")
             if self._requests >= self.max_requests:
                 self._reason = "http_request_budget_exhausted"
                 self._cancelled.set()
                 self._guardrails += 1
                 raise RequestBudgetExceeded("http_request_budget_exhausted")
             self._requests += 1
-            return self._requests
+            ordinal = self._requests
+        self.emit_event("http_request_emitted", request_sequence=ordinal)
+        return ordinal
 
-    def complete(self, status_code: int) -> None:
+    @staticmethod
+    def _safe_response_metadata(status_code: int, headers=None) -> dict:
+        headers = headers or {}
+        get = getattr(headers, "get", lambda _key, _default=None: _default)
+        result = {"status_code": int(status_code)}
+        retry_after = get("retry-after")
+        if isinstance(retry_after, str) and len(retry_after) <= 128:
+            try:
+                seconds = float(retry_after)
+            except ValueError:
+                try:
+                    seconds = (parsedate_to_datetime(retry_after).timestamp() - time.time())
+                except (TypeError, ValueError, OverflowError):
+                    seconds = -1
+            if seconds >= 0:
+                result["retry_after_seconds"] = round(min(seconds, 3600.0), 3)
+        for header, key in (("x-request-id", "request_id"),
+                            ("x-openrouter-request-id", "openrouter_request_id"),
+                            ("x-openrouter-provider", "provider_effective"),
+                            ("x-openrouter-error", "provider_error_code")):
+            value = get(header)
+            if isinstance(value, str) and 0 < len(value) <= 160:
+                if key == "provider_error_code" and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", value):
+                    continue
+                result[key] = value
+        return result
+
+    def complete(self, status_code: int, request_sequence: int | None = None, response_headers=None) -> None:
+        metadata = self._safe_response_metadata(status_code, response_headers)
         with self._lock:
             if 200 <= status_code < 300:
                 self._responses_ok += 1
+            self._last_response = metadata
+        self.emit_event("http_response_completed", request_sequence=request_sequence, **metadata)
+
+    def last_response_metadata(self) -> dict:
+        with self._lock:
+            return dict(self._last_response)
 
     def cancel(self, reason: str = "cancelled") -> None:
         with self._lock:
@@ -120,6 +169,7 @@ class HttpInvocation:
     model: str
     cancellation: threading.Event
     post_send_audit_failed: threading.Event = field(default_factory=threading.Event, compare=False)
+    deadline_reserve_seconds: float = 0.0
 
 
 _ACTIVE_INVOCATION: contextvars.ContextVar[HttpInvocation | None] = contextvars.ContextVar(
@@ -184,6 +234,12 @@ class _BudgetedTransportMixin:
         request.stream = httpx.ByteStream(body)
         request._content = body
         request.headers["content-length"] = str(len(body))
+        self.budget.emit_event("http_request_preflight", model=payload.get("model"),
+            serialized_body_bytes=len(body), max_tokens=payload.get("max_tokens"),
+            tool_choice=payload.get("tool_choice"), parallel_tool_calls=payload.get("parallel_tool_calls"),
+            reasoning_parameter_present="reasoning" in payload,
+            provider={key: configured.get(key) for key in
+                ("require_parameters", "allow_fallbacks", "data_collection", "zdr", "max_price")})
 
     def _reserve(self) -> tuple[HttpInvocation, int, int, float]:
         invocation = active_invocation()
@@ -193,6 +249,9 @@ class _BudgetedTransportMixin:
         if invocation.cancellation.is_set():
             self.budget.reject("invocation_cancelled")
             raise RequestBudgetExceeded("invocation_cancelled")
+        if self.budget.remaining() <= invocation.deadline_reserve_seconds:
+            self.budget.reject("final_synthesis_deadline_reserve")
+            raise RequestBudgetExceeded("final_synthesis_deadline_reserve")
         sequence = self.budget.reserve()
         # Audit reservation before network I/O. Audit failure is fail-closed.
         try:
@@ -219,10 +278,14 @@ class _BudgetedTransportMixin:
         request.extensions["timeout"] = existing
 
     @staticmethod
-    def _finish(invocation, row_id, started, status=None, error_type=None, emitted=True):
+    def _finish(invocation, row_id, started, status=None, error_type=None, emitted=True,
+                request_sequence=None):
         latency_ms = (time.perf_counter() - started) * 1000
         try:
             invocation.audit.finish_http_request(row_id, status, latency_ms, error_type, emitted=emitted)
+            invocation.budget.emit_event("http_request_timing", request_sequence=request_sequence,
+                status_code=status, latency_ms=round(latency_ms, 3), error_type=error_type,
+                emitted=emitted)
         except Exception as exc:
             log.warning("falló el cierre de auditoría HTTP (%s)", type(exc).__name__)
             if emitted:
@@ -230,14 +293,32 @@ class _BudgetedTransportMixin:
                 invocation.budget.cancel("post_send_audit_unavailable")
 
 
+class _MeasuredAsyncByteStream(httpx.AsyncByteStream):
+    """Measure complete response-body consumption without retaining its contents."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __aiter__(self):
+        with measure_performance("http_response_body_read_complete"):
+            async for chunk in self.inner:
+                yield chunk
+
+    async def aclose(self):
+        await self.inner.aclose()
+
+
 class BudgetedSyncTransport(_BudgetedTransportMixin, httpx.BaseTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        invocation, _sequence, row_id, started = self._reserve()
+        invocation, sequence, row_id, started = self._reserve()
         emitted = False
+        http_ordinal = None
         try:
             self._enforce_provider(request)
-            self._bound_timeout(request, self.budget.remaining())
-            self.budget.mark_emitted()
+            remaining = max(0.001, self.budget.remaining() - invocation.deadline_reserve_seconds)
+            self._bound_timeout(request, remaining)
+            http_ordinal = self.budget.mark_emitted(
+                deadline_reserve_seconds=invocation.deadline_reserve_seconds)
             try:
                 invocation.audit.mark_http_request_emitted(row_id)
             except Exception as exc:
@@ -246,10 +327,15 @@ class BudgetedSyncTransport(_BudgetedTransportMixin, httpx.BaseTransport):
             emitted = True
             response = self.inner.handle_request(request)
         except BaseException as exc:
-            self._finish(invocation, row_id, started, error_type=type(exc).__name__, emitted=emitted)
+            self._finish(invocation, row_id, started, error_type=type(exc).__name__, emitted=emitted,
+                         request_sequence=http_ordinal or sequence)
+            try: self.budget.emit_event("http_request_failed", request_sequence=http_ordinal or sequence,
+                                        error_type=type(exc).__name__, emitted=emitted)
+            except Exception: self.budget.cancel("evidence_journal_unavailable")
             raise
-        self.budget.complete(response.status_code)
-        self._finish(invocation, row_id, started, status=response.status_code)
+        self.budget.complete(response.status_code, request_sequence=http_ordinal,
+                             response_headers=response.headers)
+        self._finish(invocation, row_id, started, status=response.status_code, request_sequence=http_ordinal)
         cancel_reason = self.budget.cancellation_reason()
         if invocation.cancellation.is_set() or cancel_reason or self.budget.remaining() <= 0:
             response.close()
@@ -264,24 +350,34 @@ class BudgetedSyncTransport(_BudgetedTransportMixin, httpx.BaseTransport):
 
 class BudgetedAsyncTransport(_BudgetedTransportMixin, httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        invocation, _sequence, row_id, started = self._reserve()
+        invocation, sequence, row_id, started = self._reserve()
         emitted = False
+        http_ordinal = None
         try:
             self._enforce_provider(request)
-            self._bound_timeout(request, self.budget.remaining())
-            self.budget.mark_emitted()
+            remaining = max(0.001, self.budget.remaining() - invocation.deadline_reserve_seconds)
+            self._bound_timeout(request, remaining)
+            http_ordinal = self.budget.mark_emitted(
+                deadline_reserve_seconds=invocation.deadline_reserve_seconds)
             try:
                 invocation.audit.mark_http_request_emitted(row_id)
             except Exception as exc:
                 self.budget.cancel("transport_audit_unavailable")
                 raise RequestBudgetExceeded("transport_audit_unavailable") from exc
             emitted = True
-            response = await self.inner.handle_async_request(request)
+            with measure_performance("http_transport_to_response_headers"):
+                response = await self.inner.handle_async_request(request)
         except BaseException as exc:
-            self._finish(invocation, row_id, started, error_type=type(exc).__name__, emitted=emitted)
+            self._finish(invocation, row_id, started, error_type=type(exc).__name__, emitted=emitted,
+                         request_sequence=http_ordinal or sequence)
+            try: self.budget.emit_event("http_request_failed", request_sequence=http_ordinal or sequence,
+                                        error_type=type(exc).__name__, emitted=emitted)
+            except Exception: self.budget.cancel("evidence_journal_unavailable")
             raise
-        self.budget.complete(response.status_code)
-        self._finish(invocation, row_id, started, status=response.status_code)
+        self.budget.complete(response.status_code, request_sequence=http_ordinal,
+                             response_headers=response.headers)
+        response.stream = _MeasuredAsyncByteStream(response.stream)
+        self._finish(invocation, row_id, started, status=response.status_code, request_sequence=http_ordinal)
         cancel_reason = self.budget.cancellation_reason()
         if invocation.cancellation.is_set() or cancel_reason or self.budget.remaining() <= 0:
             await response.aclose()
@@ -342,5 +438,7 @@ def install_hard_budget(router_client, budget: HttpRequestBudget, *, sync_transp
 
 
 def make_invocation(budget: HttpRequestBudget, audit: object, run_id: str,
-                    invocation_id: str, agent: str, model: str) -> HttpInvocation:
-    return HttpInvocation(budget, audit, run_id, invocation_id, agent, model, threading.Event())
+                    invocation_id: str, agent: str, model: str, *,
+                    deadline_reserve_seconds: float = 0.0) -> HttpInvocation:
+    return HttpInvocation(budget, audit, run_id, invocation_id, agent, model, threading.Event(),
+                          deadline_reserve_seconds=deadline_reserve_seconds)

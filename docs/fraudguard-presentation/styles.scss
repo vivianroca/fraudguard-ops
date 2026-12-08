@@ -1,0 +1,115 @@
+/*-- scss:defaults --*/
+$backgroundColor: #0B101B;
+$body-bg: #0B101B;
+$body-color: #F1F5F9;
+$link-color: #A78BFA;
+$presentation-heading-color: #F8FAFC;
+$presentation-font-size-root: 34px;
+$font-family-sans-serif: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+$presentation-heading-font: $font-family-sans-serif;
+/*-- scss:rules --*/
+.reveal .slides { text-align: left; }
+.reveal .slides section { box-sizing: border-box; }
+.reveal h2 { font-size: 1.68em; line-height: 1.08; letter-spacing: -.035em; margin: 0 0 .55em; text-transform:none; }
+.reveal p { margin: .3em 0; }
+.reveal .kicker { font-size:.45em; font-weight:700; letter-spacing:.16em; color:#A78BFA; text-transform:uppercase; margin-bottom:22px; }
+.reveal .hero { font-size:2.85em; font-weight:750; line-height:1.02; letter-spacing:-.065em; margin:35px 0 18px; }
+.reveal .accent { color:#A78BFA; }
+.reveal .teal { color:#2DD4BF; }
+.reveal .subtitle { color:#B8C4D7; font-size:1.02em; max-width:1000px; }
+.reveal .small { font-size:.53em; color:#A8B5C8; line-height:1.4; }
+.reveal .micro { font-size:.42em; color:#A8B5C8; line-height:1.4; }
+.reveal .rule { width:88px; height:4px; background:#8B5CF6; margin:24px 0; }
+.reveal .tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; margin:22px 0; }
+.reveal .two { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.reveal .tile { background:#151E2E; border:1px solid #303B51; border-radius:14px; padding:22px 24px; }
+.reveal .tile strong { color:#F8FAFC; font-size:.82em; display:block; margin-bottom:8px; }
+.reveal .tile p { font-size:.65em; color:#B8C4D7; line-height:1.35; }
+.reveal .tag { color:#2DD4BF; font-size:.42em; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+.reveal .pending { color:#FBBF24; }
+.reveal .pipeline { display:flex; align-items:center; gap:12px; margin:20px 0; }
+.reveal .node { flex:1; background:#25203C; border:1px solid #65548D; border-radius:10px; text-align:center; padding:17px 8px; font-size:.68em; font-weight:700; }
+.reveal .arrow { color:#A78BFA; font-size:.8em; }
+.reveal .band { border-left:4px solid #2DD4BF; padding:14px 22px; background:#11282F; border-radius:0 10px 10px 0; font-size:.72em; margin:18px 0; }
+.reveal .stack { display:grid; grid-template-columns:1fr 1fr; gap:10px 25px; font-size:.58em; color:#B8C4D7; }
+.reveal .stack b { color:#F1F5F9; }
+.reveal .closing { display:grid; grid-template-columns: 1fr 250px; align-items:center; gap:50px; margin-top:30px; }
+.reveal .qr { background:white; border-radius:12px; padding:10px; text-align:center; color:#0B101B; font-size:.42em; }
+.reveal .qr img { width:210px; margin:0; display:block; }
+.reveal .slide-number { color:#A8B5C8; background:transparent; }
+@media print { .reveal .tile, .reveal .node, .reveal .band { print-color-adjust:exact; -webkit-print-color-adjust:exact; } }
+
+/* v0.2: visual hierarchy for architecture and technical backup */
+.reveal .arch-label {font-size:.58em;color:#B8C4D7;margin:12px 0;}
+.reveal .arch-label span {color:#A78BFA;margin:0 12px;}
+.reveal .node small,.reveal .arch-branch small {display:block;color:#B8C4D7;font-size:.75em;font-weight:400;margin-top:6px;line-height:1.3;}
+.reveal .arch-store {background:#11282F;border:1px solid #28616A;border-radius:9px;padding:13px 18px;text-align:center;color:#99F6E4;font-size:.62em;margin:12px 0;}
+.reveal .arch-branch {display:flex;align-items:center;gap:12px;margin:15px 0 20px;}
+.reveal .arch-branch>div {flex:1;border:1px solid #303B51;background:#151E2E;border-radius:10px;padding:14px;text-align:center;font-size:.62em;}
+.reveal .compact {gap:10px 20px;margin:14px 0;}
+.reveal .innovation-band {margin:10px 0;}
+.reveal .guard-flow .node {font-size:.60em;padding:13px 8px;}
+.reveal .governance .tile {padding:17px 22px;}
+.reveal .metric {font-size:2em;line-height:1.1;letter-spacing:-.045em;color:#2DD4BF;font-weight:750;margin:0 0 12px;}
+.reveal table {font-size:.66em;}
+.reveal li {margin:.38em 0;}
+
+/* v0.3 */
+.reveal .layer-label {font-size:.49em;letter-spacing:.09em;font-weight:700;color:#A78BFA;margin:10px 0 4px;}
+.reveal .layer-label span {color:#B8C4D7;letter-spacing:0;font-weight:400;margin-left:18px;}
+.reveal .layer-pipe {margin:7px 0 10px;}
+.reveal .layer-pipe .node {padding:12px 8px;}
+.reveal .transversal {margin:6px 0;padding:9px 12px;}
+.reveal .governance-frame {border:1px solid #28616A;border-radius:14px;padding:12px 16px;margin:12px 0;}
+.reveal .governance-frame .tiles {margin:0;gap:12px;}
+.reveal .governance-frame .tile {padding:13px 18px;}
+.reveal .governance-frame .tile p {margin:5px 0;font-size:.62em;}
+.reveal .gov-core {text-align:center;background:#25203C;border:1px solid #65548D;border-radius:10px;padding:11px;margin:12px 0;font-size:.66em;color:#E2D9FF;}
+.reveal .gov-core small,.reveal .gov-bottom small {display:block;font-size:.78em;color:#B8C4D7;margin-top:4px;}
+.reveal .gov-bottom {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px;}
+.reveal .gov-bottom>div {background:#11282F;border:1px solid #28616A;border-radius:9px;padding:10px;text-align:center;font-size:.65em;color:#99F6E4;}
+@media print {html,body,.reveal,.reveal * {-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}}
+
+/* v0.5 */
+.reveal .tech-grid .tile {min-height:150px;}
+.reveal .tech-grid .tile p {color:#A78BFA;font-weight:600;font-size:.75em;}
+.reveal .tech-grid small {font-size:.55em;color:#B8C4D7;}
+.reveal .tool-frame {border:1px solid #28616A;border-radius:14px;padding:12px 16px;background:#11282F;}
+.reveal .tool-frame .tiles {margin:8px 0;gap:12px;}
+.reveal .tool-frame .tile {padding:12px 16px;}
+.reveal .expanded-gov .tile {min-height:100px;}
+.reveal .security-method {margin:10px 0 14px;}
+.reveal .security-method .node {padding:12px;font-size:.62em;}
+.reveal .security-chart {background:#151E2E;border:1px solid #303B51;border-radius:14px;padding:16px 24px;}
+.reveal .security-row {display:grid;grid-template-columns:310px 1fr 175px;gap:20px;align-items:center;margin:16px 0;font-size:.72em;}
+.reveal .security-row small {display:block;color:#B8C4D7;font-size:.75em;margin-top:4px;}
+.reveal .security-track {height:30px;background:#263449;border-radius:6px;overflow:hidden;}
+.reveal .security-track>div {height:100%;border-radius:6px;}
+.reveal .security-number {font-size:1.45em;font-weight:750;text-align:right;line-height:1.1;}
+.reveal .security-kpis {margin:14px 0;gap:14px;}
+.reveal .security-kpis .tile {padding:12px 20px;text-align:center;}
+.reveal .security-kpis .metric {font-size:1.7em;margin:0 0 4px;}
+.reveal .security-kpis strong {font-size:.65em;margin:0;}
+/* v0.6: agentes, métodos y gobernanza */
+.reveal .agent-four {grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:10px 0 24px;}
+.reveal .agent-four .tile,.reveal .research .tile {padding:24px 20px;min-height:150px;}
+.reveal .method {color:#C4B5FD;font-size:.61em;font-weight:650;line-height:1.3;}
+.reveal .research .tile {background:#11282F;border-color:#28616A;}
+.reveal .research .method {color:#99F6E4;}
+.reveal .methods {gap:12px;margin:8px 0 12px;}
+.reveal .methods .tile {padding:14px 17px;min-height:112px;}
+.reveal .methods .tile strong,.reveal .support .tile strong {font-size:.72em;margin-bottom:5px;}
+.reveal .methods .tile p,.reveal .support .tile p {font-size:.55em;margin:5px 0;}
+.reveal .support {gap:12px;margin:8px 0;}
+.reveal .support .tile {background:#11282F;border-color:#28616A;padding:12px 16px;}
+.reveal .support .method {color:#99F6E4;}
+.reveal .gov-six {gap:10px;margin:8px 0;}
+.reveal .gov-six .tile {padding:12px 16px;}
+.reveal .gov-six .tile strong {font-size:.70em;margin-bottom:4px;}
+.reveal .gov-six .tile p {font-size:.57em;margin:0;}
+.reveal .gov-six .method:empty {display:none;}
+.reveal .guard-stages {display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:10px 0;}
+.reveal .guard-stages>div {background:#33294D;border:1px solid #65548D;border-radius:8px;padding:10px 6px;}
+.reveal .gov-core .pipeline {margin:10px 0;}
+.reveal .gov-core .node {font-size:.79em;padding:12px 6px;}
+.reveal .gov-core .node small:empty {display:none;}

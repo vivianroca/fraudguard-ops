@@ -1,0 +1,323 @@
+cut_size,transaction_ids,entity_id,synthetic_label,scenario,evaluation_only
+27,"[43948, 43949, 43950, 43951]",syn_ent_a94b72e8b5a03613cc73e81a,synthetic_legitimate,legitimate_exception,true
+27,"[43952, 43953]",syn_ent_510cc8c6b6130c8eea248122,synthetic_legitimate,abrupt_amount,true
+27,"[43954, 43955, 43956, 43957]",syn_ent_1ff21beebe3ad64d10f40aee,synthetic_fraud,suspicious_shared_device,true
+27,"[43958, 43959, 43960]",syn_ent_edc18a59990b2225f6dd5773,synthetic_fraud,individual_fraud,true
+27,"[43961, 43962]",syn_ent_6c8ee8e4917f751d940a1bd0,synthetic_legitimate,gradual_change,true
+27,"[43963, 43964]",syn_ent_ca3cc6c646e9037db00e3a98,synthetic_fraud,suspicious_shared_device,true
+27,"[43965, 43966, 43967]",syn_ent_35cdf9b4e48fc65edfbe4ff0,synthetic_legitimate,stale_profile,true
+27,"[43968, 43969]",syn_ent_a829f34af43e52c59825a84b,synthetic_legitimate,gradual_change,true
+27,"[43970, 43971]",syn_ent_6b3f8be23acf68d232682aa7,synthetic_fraud,suspicious_shared_device,true
+27,"[43972, 43973]",syn_ent_b1d0d4d3ceda01af360f4b3c,synthetic_legitimate,legitimate_shared_device,true
+27,"[43974, 43975, 43976, 43977]",syn_ent_620feeb0cbdcf041588f4357,synthetic_legitimate,new_customer,true
+27,"[43978, 43979, 43980]",syn_ent_e5efcc17392023899f2daa2a,synthetic_legitimate,insufficient_history,true
+27,"[43981, 43982, 43983, 43984]",syn_ent_59639e3ebf29fe455b6845fe,synthetic_legitimate,stable_legitimate,true
+27,"[43985, 43986, 43987, 43988]",syn_ent_05787f7c7e8d7fd5a9b26ee9,synthetic_fraud,individual_fraud,true
+27,[43989],syn_ent_b38350d4aeb6832262a59665,synthetic_legitimate,legitimate_shared_device,true
+27,[43990],syn_ent_bba5b9ba11d081fdcbfe461f,synthetic_legitimate,incomplete_information,true
+27,[43991],syn_ent_d51aa324cca6ccf3af514719,synthetic_fraud,individual_fraud,true
+27,"[43992, 43993, 43994]",syn_ent_41c7f865f0eab87f1e0c6e6d,synthetic_fraud,habitual_fraud,true
+27,"[43995, 43996, 43997]",syn_ent_e5fd5583f3369d7f9a973d83,synthetic_legitimate,gradual_change,true
+27,"[43998, 43999, 44000]",syn_ent_12c31b44c672bc0df114fbc8,synthetic_legitimate,insufficient_history,true
+27,"[44001, 44002, 44003, 44004]",syn_ent_67ca23c732692ad4d2969b6b,synthetic_legitimate,new_customer,true
+27,"[44005, 44006, 44007]",syn_ent_c8e229681a0aea7c9a4fe1d6,synthetic_legitimate,contradictory_signals,true
+27,[44008],syn_ent_d70ad1734d2123a28f54c991,synthetic_legitimate,insufficient_history,true
+27,"[44009, 44010]",syn_ent_a8ab703eeb5710133e773fd3,synthetic_fraud,individual_fraud,true
+27,"[44011, 44012, 44013]",syn_ent_298e64a4be3a0dc3e7f1c184,synthetic_legitimate,new_customer,true
+27,"[44014, 44015]",syn_ent_8fc6ec9061af02cbd615ad9c,synthetic_legitimate,insufficient_history,true
+27,"[44016, 44017, 44018]",syn_ent_62ed98e8b4b42cbd43f56d44,synthetic_legitimate,new_customer,true
+95,"[44019, 44020, 44021, 44022]",syn_ent_ef6a9ddcba3ec29144d23b0f,synthetic_legitimate,stale_profile,true
+95,"[44023, 44024]",syn_ent_cdcc098d962dc4cce84c32cc,synthetic_fraud,coordinated_fraud,true
+95,[44025],syn_ent_7006b1969426a1335ffb22d5,synthetic_fraud,suspicious_shared_device,true
+95,[44026],syn_ent_b0be3423b2372ea705191e87,synthetic_fraud,coordinated_fraud,true
+95,"[44027, 44028, 44029]",syn_ent_070010dddc0c3406af501249,synthetic_fraud,individual_fraud,true
+95,"[44030, 44031, 44032, 44033]",syn_ent_23820440889f6a788e63dbe8,synthetic_legitimate,abrupt_frequency,true
+95,"[44034, 44035]",syn_ent_d8de08d3b1558e0f4e0cd847,synthetic_legitimate,legitimate_exception,true
+95,"[44036, 44037, 44038, 44039]",syn_ent_b1d0d4d3ceda01af360f4b3c,synthetic_legitimate,legitimate_shared_device,true
+95,"[44040, 44041, 44042]",syn_ent_f54d608158fbdf41a09fec9d,synthetic_legitimate,abrupt_frequency,true
+95,"[44043, 44044, 44045]",syn_ent_5cd7fc9714ba8b32f85f31e1,synthetic_legitimate,stable_legitimate,true
+95,"[44046, 44047, 44048, 44049]",syn_ent_b0f30ba8278fdbd3539382c3,synthetic_legitimate,stable_legitimate,true
+95,"[44050, 44051, 44052]",syn_ent_0dbd538fff4b30697e2294ba,synthetic_legitimate,insufficient_history,true
+95,"[44053, 44054, 44055, 44056]",syn_ent_0676f268893caa855f35c305,synthetic_fraud,suspicious_shared_device,true
+95,"[44057, 44058, 44059, 44060]",syn_ent_9a1bf8ea89d30a536be81750,synthetic_legitimate,stale_profile,true
+95,"[44061, 44062, 44063]",syn_ent_315ee9651a6dfb5093aa42f9,synthetic_fraud,coordinated_fraud,true
+95,"[44064, 44065, 44066, 44067]",syn_ent_7d88c91f8efea38cf6a27cfe,synthetic_legitimate,incomplete_information,true
+95,"[44068, 44069]",syn_ent_585cceaff6c566a2bc818226,synthetic_legitimate,new_customer,true
+95,"[44070, 44071]",syn_ent_46d5b8bddbdaa5a2cb0b5fc8,synthetic_legitimate,contradictory_signals,true
+95,"[44072, 44073, 44074, 44075]",syn_ent_e259ade0fbc7edf4204e2c9b,synthetic_fraud,individual_fraud,true
+95,"[44076, 44077, 44078, 44079]",syn_ent_0816c1f7e6d589d111430d85,synthetic_legitimate,abrupt_amount,true
+95,"[44080, 44081, 44082]",syn_ent_bc34927f2351f8eba87ec1ff,synthetic_legitimate,incomplete_information,true
+95,[44083],syn_ent_4a87230c065e92d21736cf37,synthetic_legitimate,incomplete_information,true
+95,"[44084, 44085, 44086]",syn_ent_73ae706bd7cc15634915ec94,synthetic_legitimate,legitimate_shared_device,true
+95,[44087],syn_ent_175dbb237935fe89626bfa5c,synthetic_legitimate,insufficient_history,true
+95,"[44088, 44089, 44090, 44091]",syn_ent_62ed98e8b4b42cbd43f56d44,synthetic_legitimate,new_customer,true
+95,"[44092, 44093]",syn_ent_6c8ee8e4917f751d940a1bd0,synthetic_legitimate,gradual_change,true
+95,[44094],syn_ent_45bce8246c3be0dccda6611e,synthetic_fraud,suspicious_shared_device,true
+95,"[44095, 44096, 44097]",syn_ent_a653cb3dfbc2d51aa5f32bf4,synthetic_legitimate,contradictory_signals,true
+95,"[44098, 44099]",syn_ent_a05eeda3f30aacd354c6e582,synthetic_legitimate,legitimate_exception,true
+95,"[44100, 44101, 44102, 44103]",syn_ent_691061c2192f7b3e1d0a04dd,synthetic_legitimate,gradual_change,true
+95,"[44104, 44105, 44106]",syn_ent_0861555e95b93796dc6391ff,synthetic_legitimate,gradual_change,true
+95,"[44107, 44108, 44109, 44110, 44111]",syn_ent_5e797a777982e29157b95de5,synthetic_legitimate,abrupt_frequency,true
+95,"[44112, 44113, 44114, 44115]",syn_ent_413c13b111914c156fcbd4b2,synthetic_legitimate,abrupt_amount,true
+95,"[44116, 44117]",syn_ent_ea4c092b5669625c35e68c97,synthetic_fraud,suspicious_shared_device,true
+95,"[44118, 44119, 44120, 44121]",syn_ent_78b50f6dac9d5446be2124a8,synthetic_legitimate,legitimate_exception,true
+95,"[44122, 44123]",syn_ent_67ca23c732692ad4d2969b6b,synthetic_legitimate,new_customer,true
+95,"[44124, 44125]",syn_ent_84a99a53972a649be8d243e4,synthetic_legitimate,abrupt_amount,true
+95,"[44126, 44127, 44128, 44129]",syn_ent_8fc6ec9061af02cbd615ad9c,synthetic_legitimate,insufficient_history,true
+95,"[44130, 44131]",syn_ent_a8ab703eeb5710133e773fd3,synthetic_fraud,individual_fraud,true
+95,"[44132, 44133]",syn_ent_cf797f627168012c497a6716,synthetic_legitimate,legitimate_exception,true
+95,"[44134, 44135]",syn_ent_add2f0e308da2834cf623c32,synthetic_legitimate,legitimate_shared_device,true
+95,"[44136, 44137, 44138]",syn_ent_7c5f30aefb6acc4526f0098b,synthetic_fraud,habitual_fraud,true
+95,[44139],syn_ent_a45ceb10302e93b8d58ed16a,synthetic_fraud,coordinated_fraud,true
+95,"[44140, 44141, 44142, 44143]",syn_ent_5d8e91675b5456f7eb400493,synthetic_legitimate,legitimate_exception,true
+95,"[44144, 44145]",syn_ent_6a92a837d45edf1b46cf7301,synthetic_legitimate,incomplete_information,true
+95,"[44146, 44147, 44148, 44149]",syn_ent_70e5d8efde872a8b61f0de8a,synthetic_legitimate,insufficient_history,true
+95,"[44150, 44151, 44152, 44153]",syn_ent_4544b0b6542a63707852d1eb,synthetic_legitimate,legitimate_exception,true
+95,"[44154, 44155, 44156]",syn_ent_ccc3ec2f5aa4a9c2cd154dae,synthetic_legitimate,abrupt_amount,true
+95,"[44157, 44158]",syn_ent_c7dcfc6d5f5c93c812a76194,synthetic_legitimate,stale_profile,true
+95,"[44159, 44160, 44161]",syn_ent_2ef9a27bfe441a3d7f46e28c,synthetic_legitimate,stable_legitimate,true
+95,"[44162, 44163]",syn_ent_73e16a2458204b4981be71fd,synthetic_legitimate,stable_legitimate,true
+95,[44164],syn_ent_3cdd3306736def0e80c0ccc2,synthetic_legitimate,stable_legitimate,true
+95,"[44165, 44166, 44167]",syn_ent_7dc0f597c30bea30a13e48ec,synthetic_legitimate,contradictory_signals,true
+95,"[44168, 44169, 44170]",syn_ent_6b3f8be23acf68d232682aa7,synthetic_fraud,suspicious_shared_device,true
+95,"[44171, 44172]",syn_ent_22a1d8f39c2a017b7a98b751,synthetic_legitimate,gradual_change,true
+95,[44173],syn_ent_188bdd8afaa97477af3101c6,synthetic_legitimate,stable_legitimate,true
+95,[44174],syn_ent_e2f5dc2167ddc82f8f431295,synthetic_fraud,habitual_fraud,true
+95,[44175],syn_ent_32b93a28989f3136b1111e1e,synthetic_legitimate,stable_legitimate,true
+95,"[44176, 44177, 44178]",syn_ent_7b81d4a7c36a8553573b4101,synthetic_legitimate,new_customer,true
+95,"[44179, 44180]",syn_ent_c5f9ea1eaff821709b4f78a4,synthetic_fraud,individual_fraud,true
+95,[44181],syn_ent_0d29cc5755409d761a5cc749,synthetic_fraud,individual_fraud,true
+95,"[44182, 44183, 44184]",syn_ent_63bfb9fdf88a1ccd293f0273,synthetic_legitimate,contradictory_signals,true
+95,"[44185, 44186, 44187, 44188]",syn_ent_498b394072640ed366666dd0,synthetic_legitimate,stale_profile,true
+95,"[44189, 44190, 44191]",syn_ent_d1407fa2f4e14d738ac91fd6,synthetic_legitimate,new_customer,true
+95,"[44192, 44193, 44194, 44195]",syn_ent_168dbf89b36bbfdfeab65fa2,synthetic_legitimate,incomplete_information,true
+95,"[44196, 44197]",syn_ent_fa6184c35ce68e0b3be9281b,synthetic_fraud,coordinated_fraud,true
+95,[44198],syn_ent_70e008de74d2d565160b8c2f,synthetic_fraud,suspicious_shared_device,true
+95,"[44199, 44200, 44201]",syn_ent_aa421a82f4c79864ebd2a410,synthetic_legitimate,legitimate_shared_device,true
+95,"[44202, 44203, 44204, 44205]",syn_ent_98441efe10f55f59a3db4306,synthetic_legitimate,new_customer,true
+95,"[44206, 44207, 44208, 44209]",syn_ent_b1c0b259c285bb54bce158c2,synthetic_legitimate,legitimate_exception,true
+95,[44210],syn_ent_21a99e471bb9952204fbc45e,synthetic_legitimate,legitimate_shared_device,true
+95,"[44211, 44212, 44213]",syn_ent_61b0e345bca84e7deef32869,synthetic_legitimate,contradictory_signals,true
+95,"[44214, 44215, 44216, 44217, 44218, 44219]",syn_ent_dd2181c60f97f18ffa37483e,synthetic_legitimate,abrupt_frequency,true
+95,"[44220, 44221]",syn_ent_25474b4056939079089d6343,synthetic_fraud,habitual_fraud,true
+95,"[44222, 44223]",syn_ent_639218349835f6781735b80a,synthetic_fraud,habitual_fraud,true
+95,"[44224, 44225]",syn_ent_bf0db8c1f3cf0b406b8b0526,synthetic_legitimate,stale_profile,true
+95,"[44226, 44227, 44228]",syn_ent_359397030e7aa9d2dd93a6cd,synthetic_fraud,habitual_fraud,true
+95,"[44229, 44230, 44231]",syn_ent_174865d81dcaaa3834607743,synthetic_legitimate,contradictory_signals,true
+95,"[44232, 44233, 44234]",syn_ent_935accc26c0598004ade5b7a,synthetic_legitimate,insufficient_history,true
+95,"[44235, 44236, 44237, 44238]",syn_ent_c8e229681a0aea7c9a4fe1d6,synthetic_legitimate,contradictory_signals,true
+95,"[44239, 44240, 44241, 44242]",syn_ent_34723b6e541b0d4e14ec17d6,synthetic_fraud,individual_fraud,true
+95,[44243],syn_ent_9763de9a48dbe6863289a938,synthetic_legitimate,legitimate_exception,true
+95,"[44244, 44245]",syn_ent_d3ebd75519dc48193764d3b5,synthetic_legitimate,gradual_change,true
+95,[44246],syn_ent_78d0f996064349ffbfb07d95,synthetic_legitimate,incomplete_information,true
+95,"[44247, 44248]",syn_ent_1b13dd2ff5ac316ca20a6aeb,synthetic_fraud,individual_fraud,true
+95,"[44249, 44250, 44251, 44252]",syn_ent_4e065129d8f8f3da4f6e60db,synthetic_legitimate,legitimate_exception,true
+95,"[44253, 44254]",syn_ent_ce2ac876b0e5ef0c82760324,synthetic_legitimate,legitimate_shared_device,true
+95,"[44255, 44256, 44257]",syn_ent_c188a8b218804c4c3ce1d703,synthetic_legitimate,insufficient_history,true
+95,"[44258, 44259]",syn_ent_350f6a23362b4f312169fe50,synthetic_legitimate,gradual_change,true
+95,"[44260, 44261, 44262]",syn_ent_ed8a4062f0a73eeb463422da,synthetic_legitimate,stable_legitimate,true
+95,"[44263, 44264, 44265, 44266]",syn_ent_845ae51ba6bdcf2b695b882f,synthetic_legitimate,stable_legitimate,true
+95,[44267],syn_ent_585edb7ff7bb2ee95272ddd8,synthetic_legitimate,abrupt_amount,true
+95,"[44268, 44269, 44270, 44271]",syn_ent_d35d4f1922ff1fe839c683e3,synthetic_legitimate,stale_profile,true
+95,"[44272, 44273, 44274]",syn_ent_fd61796b374f9ed88e5eccbe,synthetic_fraud,suspicious_shared_device,true
+95,"[44275, 44276, 44277, 44278]",syn_ent_0c9d5e7068177abbbd90382b,synthetic_legitimate,insufficient_history,true
+200,"[44279, 44280, 44281, 44282]",syn_ent_3deed3a3a7e428e9e174f113,synthetic_legitimate,stable_legitimate,true
+200,"[44283, 44284, 44285, 44286, 44287]",syn_ent_59d5a5c1179f4da38e8a52cb,synthetic_legitimate,abrupt_frequency,true
+200,"[44288, 44289]",syn_ent_95296f226377572ad56308ce,synthetic_fraud,coordinated_fraud,true
+200,"[44290, 44291]",syn_ent_8675c94faa73eb3dfe030d8d,synthetic_legitimate,stable_legitimate,true
+200,"[44292, 44293, 44294, 44295]",syn_ent_749ef6d6cb91deea8544d123,synthetic_legitimate,abrupt_frequency,true
+200,"[44296, 44297, 44298]",syn_ent_510962e67bd04cf3a3c281b1,synthetic_legitimate,gradual_change,true
+200,"[44299, 44300, 44301]",syn_ent_7e6f17793cfc4197c012b179,synthetic_fraud,coordinated_fraud,true
+200,"[44302, 44303, 44304, 44305]",syn_ent_30cf518d2bce8a836f9817c6,synthetic_legitimate,new_customer,true
+200,"[44306, 44307]",syn_ent_4dc36e584a3b19edc8c81672,synthetic_legitimate,legitimate_exception,true
+200,[44308],syn_ent_ca3cc6c646e9037db00e3a98,synthetic_fraud,suspicious_shared_device,true
+200,[44309],syn_ent_158dc06d6d5c3d8e63aa215e,synthetic_fraud,coordinated_fraud,true
+200,"[44310, 44311, 44312, 44313]",syn_ent_997b8d04216c6d56c9958b72,synthetic_legitimate,incomplete_information,true
+200,[44314],syn_ent_b1c0b259c285bb54bce158c2,synthetic_legitimate,legitimate_exception,true
+200,[44315],syn_ent_b0be3423b2372ea705191e87,synthetic_fraud,coordinated_fraud,true
+200,"[44316, 44317, 44318, 44319]",syn_ent_61b0e345bca84e7deef32869,synthetic_legitimate,contradictory_signals,true
+200,"[44320, 44321, 44322, 44323]",syn_ent_0dbd538fff4b30697e2294ba,synthetic_legitimate,insufficient_history,true
+200,"[44324, 44325]",syn_ent_89b0714bfbe3557d2670fa4e,synthetic_fraud,habitual_fraud,true
+200,[44326],syn_ent_add2f0e308da2834cf623c32,synthetic_legitimate,legitimate_shared_device,true
+200,"[44327, 44328, 44329, 44330]",syn_ent_35cdf9b4e48fc65edfbe4ff0,synthetic_legitimate,stale_profile,true
+200,[44331],syn_ent_d70ad1734d2123a28f54c991,synthetic_legitimate,insufficient_history,true
+200,"[44332, 44333]",syn_ent_a1815a5c37319cbf36e885ee,synthetic_legitimate,contradictory_signals,true
+200,"[44334, 44335, 44336]",syn_ent_1510af7b882645004c4f8d21,synthetic_legitimate,stale_profile,true
+200,"[44337, 44338, 44339]",syn_ent_98441efe10f55f59a3db4306,synthetic_legitimate,new_customer,true
+200,"[44340, 44341, 44342, 44343]",syn_ent_65f45d89bb977590eb180612,synthetic_legitimate,gradual_change,true
+200,"[44344, 44345, 44346, 44347]",syn_ent_fbcdc246f5cf126e6e6d2726,synthetic_fraud,coordinated_fraud,true
+200,"[44348, 44349, 44350, 44351]",syn_ent_02d683778b3bb8da0f928061,synthetic_legitimate,stale_profile,true
+200,[44352],syn_ent_0c9d5e7068177abbbd90382b,synthetic_legitimate,insufficient_history,true
+200,"[44353, 44354, 44355, 44356]",syn_ent_b170929a18267c619d90c743,synthetic_legitimate,stable_legitimate,true
+200,"[44357, 44358, 44359]",syn_ent_cc04c53fd526258d5068a5c1,synthetic_fraud,individual_fraud,true
+200,"[44360, 44361, 44362, 44363]",syn_ent_5c1b57340c3a0aafbb7eebe7,synthetic_legitimate,incomplete_information,true
+200,"[44364, 44365, 44366, 44367]",syn_ent_691061c2192f7b3e1d0a04dd,synthetic_legitimate,gradual_change,true
+200,"[44368, 44369, 44370, 44371]",syn_ent_78b50f6dac9d5446be2124a8,synthetic_legitimate,legitimate_exception,true
+200,"[44372, 44373, 44374]",syn_ent_b5fc82058f9b736328e8a623,synthetic_legitimate,contradictory_signals,true
+200,"[44375, 44376]",syn_ent_9bab8c630f226d476b83e1f9,synthetic_fraud,individual_fraud,true
+200,[44377],syn_ent_88c011de3581f742fcf3f86a,synthetic_legitimate,new_customer,true
+200,"[44378, 44379]",syn_ent_a94b72e8b5a03613cc73e81a,synthetic_legitimate,legitimate_exception,true
+200,"[44380, 44381, 44382]",syn_ent_38ee54ae6b93b5b48486148e,synthetic_fraud,suspicious_shared_device,true
+200,"[44383, 44384, 44385]",syn_ent_45bce8246c3be0dccda6611e,synthetic_fraud,suspicious_shared_device,true
+200,[44386],syn_ent_ca7d754de9a37f869eaea748,synthetic_fraud,coordinated_fraud,true
+200,"[44387, 44388]",syn_ent_1ff21beebe3ad64d10f40aee,synthetic_fraud,suspicious_shared_device,true
+200,[44389],syn_ent_2e88da7e75fed0394cf454b6,synthetic_legitimate,stable_legitimate,true
+200,"[44390, 44391]",syn_ent_1c6c627d1c939b3333f0b25b,synthetic_legitimate,new_customer,true
+200,"[44392, 44393]",syn_ent_426aa3c36dd44a9480aec0c8,synthetic_legitimate,incomplete_information,true
+200,"[44394, 44395, 44396, 44397]",syn_ent_d7c608f3e153969591b42267,synthetic_fraud,habitual_fraud,true
+200,"[44398, 44399]",syn_ent_69deb39646497ff1fe6f9d51,synthetic_fraud,individual_fraud,true
+200,"[44400, 44401]",syn_ent_a8ab703eeb5710133e773fd3,synthetic_fraud,individual_fraud,true
+200,[44402],syn_ent_d8de08d3b1558e0f4e0cd847,synthetic_legitimate,legitimate_exception,true
+200,"[44403, 44404, 44405, 44406]",syn_ent_5121a12d46eb272b085f2468,synthetic_legitimate,gradual_change,true
+200,"[44407, 44408, 44409]",syn_ent_dd2181c60f97f18ffa37483e,synthetic_legitimate,abrupt_frequency,true
+200,"[44410, 44411, 44412, 44413]",syn_ent_90d91fc2cc8f766523480bfd,synthetic_legitimate,gradual_change,true
+200,"[44414, 44415, 44416, 44417]",syn_ent_492ef0ad565cbbf70a5a0a54,synthetic_legitimate,legitimate_exception,true
+200,"[44418, 44419, 44420, 44421]",syn_ent_220f760c9a92ee4584da9bed,synthetic_legitimate,stale_profile,true
+200,"[44422, 44423, 44424]",syn_ent_4e065129d8f8f3da4f6e60db,synthetic_legitimate,legitimate_exception,true
+200,[44425],syn_ent_8eefe11b1adab71f1d459a56,synthetic_legitimate,contradictory_signals,true
+200,"[44426, 44427]",syn_ent_845ae51ba6bdcf2b695b882f,synthetic_legitimate,stable_legitimate,true
+200,"[44428, 44429, 44430, 44431]",syn_ent_cdcc098d962dc4cce84c32cc,synthetic_fraud,coordinated_fraud,true
+200,[44432],syn_ent_37e9484ec133ab354ccfbff4,synthetic_legitimate,insufficient_history,true
+200,[44433],syn_ent_34723b6e541b0d4e14ec17d6,synthetic_fraud,individual_fraud,true
+200,[44434],syn_ent_ccc3ec2f5aa4a9c2cd154dae,synthetic_legitimate,abrupt_amount,true
+200,"[44435, 44436, 44437, 44438]",syn_ent_cc77e060a27016900a0b3865,synthetic_legitimate,abrupt_frequency,true
+200,"[44439, 44440, 44441]",syn_ent_ea4c092b5669625c35e68c97,synthetic_fraud,suspicious_shared_device,true
+200,"[44442, 44443, 44444]",syn_ent_6c18b9ed1a876f067edec61d,synthetic_legitimate,stale_profile,true
+200,[44445],syn_ent_32b93a28989f3136b1111e1e,synthetic_legitimate,stable_legitimate,true
+200,"[44446, 44447, 44448]",syn_ent_35fb2ba396a2ea6ca98aca42,synthetic_fraud,habitual_fraud,true
+200,"[44449, 44450, 44451, 44452]",syn_ent_01ed7deb417aa4864afade8c,synthetic_legitimate,abrupt_amount,true
+200,[44453],syn_ent_c10e27e4cee1c22a67e7fae4,synthetic_fraud,individual_fraud,true
+200,"[44454, 44455, 44456]",syn_ent_571aecbe5f4f81d3bf86bfd4,synthetic_legitimate,stable_legitimate,true
+200,"[44457, 44458, 44459]",syn_ent_65d81b59584ac49dfbc3ee6a,synthetic_legitimate,abrupt_frequency,true
+200,"[44460, 44461]",syn_ent_e259ade0fbc7edf4204e2c9b,synthetic_fraud,individual_fraud,true
+200,"[44462, 44463, 44464]",syn_ent_55df172ce3c6ebf223f4203c,synthetic_legitimate,insufficient_history,true
+200,"[44465, 44466, 44467]",syn_ent_46d5b8bddbdaa5a2cb0b5fc8,synthetic_legitimate,contradictory_signals,true
+200,"[44468, 44469, 44470, 44471]",syn_ent_c188a8b218804c4c3ce1d703,synthetic_legitimate,insufficient_history,true
+200,"[44472, 44473, 44474]",syn_ent_170a58194b4a40995130be98,synthetic_fraud,coordinated_fraud,true
+200,[44475],syn_ent_3c0366f9aee1fa1f28ca075e,synthetic_legitimate,new_customer,true
+200,[44476],syn_ent_f58a635f9a0c8d4643374d4b,synthetic_fraud,habitual_fraud,true
+200,[44477],syn_ent_c8e229681a0aea7c9a4fe1d6,synthetic_legitimate,contradictory_signals,true
+200,"[44478, 44479, 44480, 44481]",syn_ent_a65057ba7764fa0978685706,synthetic_legitimate,abrupt_amount,true
+200,"[44482, 44483]",syn_ent_c6242af79bd1e8e7b6a16123,synthetic_fraud,suspicious_shared_device,true
+200,"[44484, 44485]",syn_ent_b2a63ac14aed90de80e06bf0,synthetic_legitimate,contradictory_signals,true
+200,"[44486, 44487, 44488, 44489]",syn_ent_dafe33d3a37d3c1d614edf05,synthetic_fraud,habitual_fraud,true
+200,"[44490, 44491, 44492, 44493]",syn_ent_04f615ed65280620d377b06c,synthetic_legitimate,stable_legitimate,true
+200,"[44494, 44495]",syn_ent_73e16a2458204b4981be71fd,synthetic_legitimate,stable_legitimate,true
+200,"[44496, 44497]",syn_ent_67ca23c732692ad4d2969b6b,synthetic_legitimate,new_customer,true
+200,"[44498, 44499]",syn_ent_2154812e3d140536ea84892a,synthetic_legitimate,legitimate_shared_device,true
+200,"[44500, 44501, 44502]",syn_ent_01b558466d480cdc5b085f6a,synthetic_legitimate,legitimate_shared_device,true
+200,"[44503, 44504]",syn_ent_7d42111f662963fa2dd8d5ec,synthetic_legitimate,legitimate_shared_device,true
+200,"[44505, 44506, 44507, 44508]",syn_ent_224ac706fb1dc1f5c4e17bc4,synthetic_legitimate,contradictory_signals,true
+200,"[44509, 44510, 44511, 44512]",syn_ent_e8512b6aa8c95d4726836f00,synthetic_legitimate,legitimate_exception,true
+200,"[44513, 44514, 44515, 44516]",syn_ent_f23c5fb83fca6f4fce5ca610,synthetic_fraud,coordinated_fraud,true
+200,"[44517, 44518, 44519, 44520]",syn_ent_b1d0d4d3ceda01af360f4b3c,synthetic_legitimate,legitimate_shared_device,true
+200,"[44521, 44522]",syn_ent_510cc8c6b6130c8eea248122,synthetic_legitimate,abrupt_amount,true
+200,"[44523, 44524, 44525]",syn_ent_736f77e204f06c9b8d00cb04,synthetic_legitimate,contradictory_signals,true
+200,"[44526, 44527]",syn_ent_1fc0cdada6bf36ea0af5bfca,synthetic_fraud,suspicious_shared_device,true
+200,"[44528, 44529]",syn_ent_a45ceb10302e93b8d58ed16a,synthetic_fraud,coordinated_fraud,true
+200,"[44530, 44531]",syn_ent_4a87230c065e92d21736cf37,synthetic_legitimate,incomplete_information,true
+200,"[44532, 44533, 44534, 44535]",syn_ent_bf0db8c1f3cf0b406b8b0526,synthetic_legitimate,stale_profile,true
+200,"[44536, 44537, 44538, 44539]",syn_ent_bba5b9ba11d081fdcbfe461f,synthetic_legitimate,incomplete_information,true
+200,"[44540, 44541, 44542, 44543]",syn_ent_6c8ee8e4917f751d940a1bd0,synthetic_legitimate,gradual_change,true
+200,"[44544, 44545, 44546]",syn_ent_fa6184c35ce68e0b3be9281b,synthetic_fraud,coordinated_fraud,true
+200,"[44547, 44548, 44549]",syn_ent_5cef3dd8e982d98c7593ea7a,synthetic_legitimate,gradual_change,true
+200,[44550],syn_ent_350f6a23362b4f312169fe50,synthetic_legitimate,gradual_change,true
+200,"[44551, 44552]",syn_ent_161479a788e858e964bc4c66,synthetic_legitimate,gradual_change,true
+200,"[44553, 44554, 44555]",syn_ent_639218349835f6781735b80a,synthetic_fraud,habitual_fraud,true
+200,"[44556, 44557, 44558, 44559]",syn_ent_168dbf89b36bbfdfeab65fa2,synthetic_legitimate,incomplete_information,true
+200,"[44560, 44561, 44562, 44563]",syn_ent_08666179ce67372c303df1be,synthetic_legitimate,legitimate_exception,true
+200,"[44564, 44565, 44566]",syn_ent_935accc26c0598004ade5b7a,synthetic_legitimate,insufficient_history,true
+200,[44567],syn_ent_3df8e7b71f5ad22f327c3ee9,synthetic_fraud,individual_fraud,true
+200,"[44568, 44569]",syn_ent_1a0c607954dc259fad5c7f09,synthetic_legitimate,new_customer,true
+200,"[44570, 44571, 44572, 44573]",syn_ent_481f2987ceeac509fb014bce,synthetic_legitimate,abrupt_amount,true
+200,"[44574, 44575, 44576, 44577]",syn_ent_7dc0f597c30bea30a13e48ec,synthetic_legitimate,contradictory_signals,true
+200,"[44578, 44579, 44580]",syn_ent_23820440889f6a788e63dbe8,synthetic_legitimate,abrupt_frequency,true
+200,"[44581, 44582, 44583, 44584]",syn_ent_38c2abe471c7849e9bdd0695,synthetic_legitimate,stable_legitimate,true
+200,"[44585, 44586]",syn_ent_25474b4056939079089d6343,synthetic_fraud,habitual_fraud,true
+200,"[44587, 44588]",syn_ent_7c5f30aefb6acc4526f0098b,synthetic_fraud,habitual_fraud,true
+200,"[44589, 44590]",syn_ent_174865d81dcaaa3834607743,synthetic_legitimate,contradictory_signals,true
+200,"[44591, 44592, 44593]",syn_ent_0db0af080a3df18a570fb017,synthetic_legitimate,legitimate_shared_device,true
+200,"[44594, 44595, 44596]",syn_ent_03d391951fb00eb5634c22bf,synthetic_fraud,coordinated_fraud,true
+200,[44597],syn_ent_70e5d8efde872a8b61f0de8a,synthetic_legitimate,insufficient_history,true
+200,"[44598, 44599, 44600]",syn_ent_63bfb9fdf88a1ccd293f0273,synthetic_legitimate,contradictory_signals,true
+200,"[44601, 44602]",syn_ent_f0362a749bc63f899b477cd6,synthetic_fraud,individual_fraud,true
+200,"[44603, 44604, 44605, 44606]",syn_ent_98fad8c75b663d48e2cc6f9c,synthetic_legitimate,abrupt_amount,true
+200,[44607],syn_ent_7b81d4a7c36a8553573b4101,synthetic_legitimate,new_customer,true
+200,"[44608, 44609, 44610]",syn_ent_8aee162146e3c72160e1ce8e,synthetic_legitimate,stable_legitimate,true
+200,"[44611, 44612, 44613]",syn_ent_edc18a59990b2225f6dd5773,synthetic_fraud,individual_fraud,true
+200,[44614],syn_ent_d35d4f1922ff1fe839c683e3,synthetic_legitimate,stale_profile,true
+200,"[44615, 44616]",syn_ent_36112869e94c0a02b0318213,synthetic_legitimate,insufficient_history,true
+200,"[44617, 44618]",syn_ent_585cceaff6c566a2bc818226,synthetic_legitimate,new_customer,true
+200,[44619],syn_ent_dd2847da0183c40ca5a844ef,synthetic_legitimate,stable_legitimate,true
+200,"[44620, 44621, 44622, 44623]",syn_ent_0676f268893caa855f35c305,synthetic_fraud,suspicious_shared_device,true
+200,[44624],syn_ent_298e64a4be3a0dc3e7f1c184,synthetic_legitimate,new_customer,true
+200,[44625],syn_ent_6a92a837d45edf1b46cf7301,synthetic_legitimate,incomplete_information,true
+200,"[44626, 44627, 44628]",syn_ent_f78f98ebb9d40352c4debe9a,synthetic_fraud,suspicious_shared_device,true
+200,"[44629, 44630, 44631]",syn_ent_5d8e91675b5456f7eb400493,synthetic_legitimate,legitimate_exception,true
+200,[44632],syn_ent_585edb7ff7bb2ee95272ddd8,synthetic_legitimate,abrupt_amount,true
+200,"[44633, 44634, 44635]",syn_ent_99e83636e79180368999b0cb,synthetic_legitimate,stable_legitimate,true
+200,"[44636, 44637, 44638, 44639]",syn_ent_41c7f865f0eab87f1e0c6e6d,synthetic_fraud,habitual_fraud,true
+200,"[44640, 44641]",syn_ent_68971ad5329c81868c2491cf,synthetic_legitimate,abrupt_amount,true
+200,"[44642, 44643, 44644]",syn_ent_70e008de74d2d565160b8c2f,synthetic_fraud,suspicious_shared_device,true
+200,"[44645, 44646, 44647, 44648]",syn_ent_73ae706bd7cc15634915ec94,synthetic_legitimate,legitimate_shared_device,true
+200,"[44649, 44650, 44651, 44652]",syn_ent_9be115ee64bf6f0650dcc428,synthetic_legitimate,contradictory_signals,true
+200,"[44653, 44654, 44655, 44656]",syn_ent_fd61796b374f9ed88e5eccbe,synthetic_fraud,suspicious_shared_device,true
+200,"[44657, 44658, 44659, 44660]",syn_ent_aa421a82f4c79864ebd2a410,synthetic_legitimate,legitimate_shared_device,true
+200,"[44661, 44662]",syn_ent_4992829694bfff8a66923570,synthetic_legitimate,gradual_change,true
+200,"[44663, 44664, 44665, 44666]",syn_ent_90760e08a70607293e408fd8,synthetic_legitimate,stable_legitimate,true
+200,"[44667, 44668, 44669, 44670]",syn_ent_0816c1f7e6d589d111430d85,synthetic_legitimate,abrupt_amount,true
+200,"[44671, 44672, 44673, 44674]",syn_ent_298cb92e036ebe4e4ae54acf,synthetic_legitimate,legitimate_shared_device,true
+200,"[44675, 44676]",syn_ent_185b5d5a21cd11766bb3d9b8,synthetic_legitimate,gradual_change,true
+200,[44677],syn_ent_bfda6c5d5917846bd9ba2d19,synthetic_fraud,habitual_fraud,true
+200,"[44678, 44679, 44680, 44681]",syn_ent_070010dddc0c3406af501249,synthetic_fraud,individual_fraud,true
+200,"[44682, 44683, 44684, 44685]",syn_ent_620feeb0cbdcf041588f4357,synthetic_legitimate,new_customer,true
+200,"[44686, 44687, 44688]",syn_ent_e4b2ba140c235ad51aa883e2,synthetic_legitimate,stable_legitimate,true
+200,[44689],syn_ent_5ae8c764de0bac68cf0bebf1,synthetic_legitimate,legitimate_shared_device,true
+200,"[44690, 44691, 44692]",syn_ent_940b8c8577e28cc72bbafcfc,synthetic_fraud,coordinated_fraud,true
+200,"[44693, 44694]",syn_ent_78d0f996064349ffbfb07d95,synthetic_legitimate,incomplete_information,true
+200,"[44695, 44696, 44697]",syn_ent_b3cd62d7b7aaf94479c79bda,synthetic_legitimate,incomplete_information,true
+200,"[44698, 44699]",syn_ent_917c1ceeede8a6413087c86d,synthetic_legitimate,abrupt_amount,true
+200,[44700],syn_ent_ce2ac876b0e5ef0c82760324,synthetic_legitimate,legitimate_shared_device,true
+200,"[44701, 44702]",syn_ent_85f3b5caca8c4a25a7cbb5f2,synthetic_legitimate,insufficient_history,true
+200,"[44703, 44704, 44705]",syn_ent_65c12c3cd7f089918d63780e,synthetic_legitimate,incomplete_information,true
+200,"[44706, 44707, 44708]",syn_ent_7006b1969426a1335ffb22d5,synthetic_fraud,suspicious_shared_device,true
+200,[44709],syn_ent_18b7bbe5844fb08d97383154,synthetic_legitimate,stable_legitimate,true
+200,"[44710, 44711, 44712, 44713]",syn_ent_6b5c15c8434436bb78ec7b35,synthetic_fraud,individual_fraud,true
+200,"[44714, 44715, 44716, 44717]",syn_ent_e2bc6208749e15985606f80c,synthetic_legitimate,stable_legitimate,true
+200,"[44718, 44719, 44720]",syn_ent_31d3a3605b9409a801bf2605,synthetic_legitimate,stable_legitimate,true
+200,[44721],syn_ent_0861555e95b93796dc6391ff,synthetic_legitimate,gradual_change,true
+200,"[44722, 44723, 44724]",syn_ent_6108ac1aafce53d4a90c3dad,synthetic_legitimate,contradictory_signals,true
+200,"[44725, 44726]",syn_ent_b38350d4aeb6832262a59665,synthetic_legitimate,legitimate_shared_device,true
+200,"[44727, 44728, 44729, 44730]",syn_ent_820b3a27175c7d372a0b0ea3,synthetic_legitimate,incomplete_information,true
+200,"[44731, 44732]",syn_ent_188bdd8afaa97477af3101c6,synthetic_legitimate,stable_legitimate,true
+200,"[44733, 44734, 44735]",syn_ent_33f1e34f45f52691f9279732,synthetic_legitimate,abrupt_frequency,true
+200,"[44736, 44737, 44738, 44739, 44740, 44741]",syn_ent_78d8b76ee1d392cc2505fba0,synthetic_legitimate,abrupt_frequency,true
+200,[44742],syn_ent_359397030e7aa9d2dd93a6cd,synthetic_fraud,habitual_fraud,true
+200,"[44743, 44744, 44745]",syn_ent_bb0d4fe186700fd252357db5,synthetic_legitimate,legitimate_exception,true
+200,"[44746, 44747, 44748, 44749]",syn_ent_491a02ce69c28ca94e297c35,synthetic_legitimate,abrupt_frequency,true
+200,"[44750, 44751]",syn_ent_c7dcfc6d5f5c93c812a76194,synthetic_legitimate,stale_profile,true
+200,"[44752, 44753, 44754, 44755]",syn_ent_59c569d108513f19a14efb80,synthetic_legitimate,abrupt_amount,true
+200,[44756],syn_ent_498b394072640ed366666dd0,synthetic_legitimate,stale_profile,true
+200,"[44757, 44758]",syn_ent_175dbb237935fe89626bfa5c,synthetic_legitimate,insufficient_history,true
+200,"[44759, 44760]",syn_ent_dca7b8f69eaa25c04fc80166,synthetic_fraud,suspicious_shared_device,true
+200,"[44761, 44762, 44763, 44764]",syn_ent_c5f9ea1eaff821709b4f78a4,synthetic_fraud,individual_fraud,true
+200,[44765],syn_ent_a829f34af43e52c59825a84b,synthetic_legitimate,gradual_change,true
+200,"[44766, 44767, 44768]",syn_ent_e5efcc17392023899f2daa2a,synthetic_legitimate,insufficient_history,true
+200,[44769],syn_ent_a05eeda3f30aacd354c6e582,synthetic_legitimate,legitimate_exception,true
+200,"[44770, 44771, 44772, 44773]",syn_ent_8977362b87e8887b307b98dc,synthetic_legitimate,new_customer,true
+200,"[44774, 44775, 44776, 44777]",syn_ent_a653cb3dfbc2d51aa5f32bf4,synthetic_legitimate,contradictory_signals,true
+200,"[44778, 44779, 44780]",syn_ent_547faefe4b0ddb0ff46d5ef1,synthetic_fraud,suspicious_shared_device,true
+200,"[44781, 44782, 44783, 44784]",syn_ent_9c95896312b638db24dc40a0,synthetic_fraud,coordinated_fraud,true
+200,"[44785, 44786, 44787, 44788]",syn_ent_6445726c4a04c8ebee5352bf,synthetic_legitimate,abrupt_amount,true
+200,"[44789, 44790]",syn_ent_4a0fcaf6a8c0c7d6d8d604b9,synthetic_legitimate,legitimate_exception,true
+200,"[44791, 44792, 44793]",syn_ent_9a1bf8ea89d30a536be81750,synthetic_legitimate,stale_profile,true
+200,"[44794, 44795]",syn_ent_b6a134d780cc88976e1ba83b,synthetic_fraud,habitual_fraud,true
+200,"[44796, 44797, 44798, 44799]",syn_ent_5cd7fc9714ba8b32f85f31e1,synthetic_legitimate,stable_legitimate,true
+200,[44800],syn_ent_52d8533ceced186f7c342c1c,synthetic_legitimate,insufficient_history,true
+200,"[44801, 44802, 44803]",syn_ent_bc34927f2351f8eba87ec1ff,synthetic_legitimate,incomplete_information,true
+200,"[44804, 44805, 44806, 44807]",syn_ent_21a99e471bb9952204fbc45e,synthetic_legitimate,legitimate_shared_device,true
+200,"[44808, 44809, 44810]",syn_ent_d1407fa2f4e14d738ac91fd6,synthetic_legitimate,new_customer,true
+200,[44811],syn_ent_d51aa324cca6ccf3af514719,synthetic_fraud,individual_fraud,true
+200,[44812],syn_ent_7b2e73a336777d10cb82a1b0,synthetic_legitimate,contradictory_signals,true
+200,"[44813, 44814]",syn_ent_ed8a4062f0a73eeb463422da,synthetic_legitimate,stable_legitimate,true
+200,"[44815, 44816]",syn_ent_63ff2d21515e01b2f137ae7b,synthetic_fraud,coordinated_fraud,true

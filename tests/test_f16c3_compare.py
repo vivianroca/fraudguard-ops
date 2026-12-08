@@ -121,7 +121,8 @@ def test_renderer_renders_only_complete_compared_scope_and_rejects_fabricated_re
     catalog["CMP-EV-CASE-0001"].update(comparison_facts(comparison))
     tools = [{"tool": "compare_selected_cases", "result": comparison}]
     context = {"case_aliases": aliases}
-    planner_result = {"status": "INSUFFICIENT", "findings": [], "limitations": [],
+    planner_result = {"status": "INSUFFICIENT", "intent": "COMPARISON", "topics": ["CASE_COMPARISON"],
+                      "findings": [], "limitations": ["insufficient_verified_evidence"],
                       "consulted_tools": tools}
     status, answer, findings = render_investigation_result(planner_result, context, catalog,
         question="¿Qué reglas tienen en común estos casos?")
@@ -154,7 +155,8 @@ def test_investigator_uses_mcp_stdio_and_simulated_planner_for_compare():
         [{"id": "compare", "name": "compare_selected_cases",
           "arguments": {"case_refs": ["CASE-0001", "CASE-0002"]}}],
         [{"id": "final", "name": "__final__", "arguments": {
-            "status": "ANSWERED", "evidence_refs": refs, "limitation_codes": []}}],
+            "status": "ANSWERED", "intent": "ANALYSIS", "topics": ["CASE_COMPARISON"],
+            "evidence_refs": refs, "limitation_codes": []}}],
     ])
     async def run():
         result = await Investigator(planner=planner).investigate(

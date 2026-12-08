@@ -88,3 +88,7 @@ docker compose --env-file .env.f16demo -p fraudguard-f16-demo \
 ```
 
 Do not use `down -v`; the demo volumes contain existing demonstration data. Airflow DAGs remain paused.
+
+## F16-J3 Resolution exploration
+
+`POST /investigations/unified` may optionally include `resolution_run_id` to let the existing planner inspect recommendations from an owner-authorized Resolution run that matches the same operational `run_id`. The Resolution identifier is included in the signed conversation scope. MCP tools are added only for that authorized context; otherwise the original catalog remains in effect. Their contracts and API routes are documented in [resolution_analytics.md](resolution_analytics.md).

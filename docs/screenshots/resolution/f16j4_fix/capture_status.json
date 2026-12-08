@@ -1,0 +1,27 @@
+{
+  "capturedScreenshots": 10,
+  "selectedOperationalRun": true,
+  "persistedResolutionRun": true,
+  "authenticatedReportRequest": true,
+  "sessionRetainedAfterReport": true,
+  "simulatedContinuityTurns": 2,
+  "providerCalls": 0,
+  "pageErrors": [],
+  "responsiveChecks": [
+    {
+      "viewport": "1280x800",
+      "noHorizontalOverflow": true,
+      "columnsDoNotOverlap": true
+    },
+    {
+      "viewport": "1440x900",
+      "noHorizontalOverflow": true,
+      "columnsDoNotOverlap": true
+    },
+    {
+      "viewport": "1920x1080",
+      "noHorizontalOverflow": true,
+      "columnsDoNotOverlap": true
+    }
+  ]
+}

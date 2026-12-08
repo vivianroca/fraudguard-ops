@@ -333,6 +333,44 @@ class InvestigatorAuditStore:
             with self.engine.begin() as conn:
                 conn.execute(insert(investigator_findings), rows)
 
+    def load_authorized_historical_findings(self, analyst_ref: str, case_scope_ref: str,
+                                           evidence_refs: list[str]) -> dict[str, dict]:
+        """Load only signed-history references persisted under this analyst and exact case scope."""
+        requested = list(dict.fromkeys(ref for ref in evidence_refs
+            if isinstance(ref, str) and 8 <= len(ref) <= 64))
+        if not requested or len(requested) > 100:
+            return {}
+        allowed_sources = {"case", "fraud_dna", "fraud_network", "fraud_memory", "investigator_analytics"}
+        query = (sa_select(investigator_findings.c.evidence_ref,
+                           investigator_findings.c.source,
+                           investigator_findings.c.summary,
+                           investigator_findings.c.facts_json)
+            .select_from(investigator_findings.join(investigations,
+                investigator_findings.c.investigation_id == investigations.c.investigation_id))
+            .where(investigations.c.analyst_ref == analyst_ref,
+                   investigations.c.case_scope_ref == case_scope_ref,
+                   investigator_findings.c.evidence_ref.in_(requested))
+            .order_by(investigator_findings.c.recorded_at.desc())
+            .limit(len(requested) * 4))
+        recovered: dict[str, dict] = {}
+        with self.engine.connect() as conn:
+            rows = conn.execute(query).mappings().all()
+        for row in rows:
+            ref = row["evidence_ref"]
+            if ref in recovered or row["source"] not in allowed_sources:
+                continue
+            try:
+                facts = json.loads(row["facts_json"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(facts, dict) or not isinstance(row["summary"], str):
+                continue
+            safe_facts = {str(key)[:64]: value for key, value in facts.items()
+                if isinstance(value, (str, int, float, bool, type(None)))}
+            recovered[ref] = {"source": row["source"], "summary": row["summary"][:500],
+                **safe_facts, "evidence_origin": "authorized_prior_turn"}
+        return recovered
+
     def update_rendered_result(self, investigation_id: str, result_status: str,
                                response_mode: str) -> None:
         with self.engine.begin() as conn:

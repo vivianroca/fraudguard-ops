@@ -124,7 +124,7 @@ def _mcp_shared(context, tmp_path, *, entity_ref="ENTITY-0001"):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                assert len(tools.tools) == 16
+                assert len(tools.tools) == len(__import__("fraudguard.mcp_server", fromlist=["TOOL_NAMES"]).TOOL_NAMES)
                 return (await client.call_tool("get_shared_entities", {"entity_ref": entity_ref})).structuredContent
     return asyncio.run(run())
 
@@ -178,13 +178,14 @@ def test_f14d2_renderer_emits_network_source_and_local_deterministic_facts(tmp_p
     context, case_catalog, _ = _fixture_context()
     result = _mcp_shared(context, tmp_path)
     refs = result["evidence_refs"]
-    planner_result = {"status": "EVIDENCE_BACKED", "findings": refs,
+    planner_result = {"status": "EVIDENCE_BACKED", "intent": "ANALYSIS",
+        "topics": ["NETWORK_RELATIONSHIPS"], "findings": refs,
         "consulted_tools": [{"tool": "get_shared_entities", "result": result}]}
     catalog = {**case_catalog, **context["network"]["network_evidence_catalog"]}
     status, answer, findings = render_investigation_result(planner_result, context, catalog)
     assert status == "ANSWERED"
     assert "2 entidades adicionales únicas" in answer
-    assert "no constituyen una conclusión de fraude" in answer
+    assert "no constituyen por sí solas una conclusión de fraude" in answer
     assert findings and all(row["source"] == "fraud_network" for row in findings)
     assert {row["facts"]["related_entity_count_total"] for row in findings} == {2}
     assert all("fraude" not in row["summary"].lower() for row in findings)
@@ -194,16 +195,19 @@ def test_f14d2_renderer_rejects_invented_or_incomplete_network_refs(tmp_path):
     context, case_catalog, _ = _fixture_context()
     result = _mcp_shared(context, tmp_path)
     catalog = {**case_catalog, **context["network"]["network_evidence_catalog"]}
-    invented = {"status": "EVIDENCE_BACKED", "findings": [*result["evidence_refs"], "NET-EV-9999"],
+    invented = {"status": "EVIDENCE_BACKED", "intent": "ANALYSIS", "topics": ["NETWORK_RELATIONSHIPS"],
+        "findings": [*result["evidence_refs"], "NET-EV-9999"],
         "consulted_tools": [{"tool": "get_shared_entities", "result": result}]}
     assert render_investigation_result(invented, context, catalog)[0] == "INSUFFICIENT"
-    partial = {"status": "EVIDENCE_BACKED", "findings": result["evidence_refs"][:1],
+    partial = {"status": "EVIDENCE_BACKED", "intent": "ANALYSIS", "topics": ["NETWORK_RELATIONSHIPS"],
+        "findings": result["evidence_refs"][:1],
         "consulted_tools": [{"tool": "get_shared_entities", "result": result}]}
     partial_status, partial_answer, partial_findings = render_investigation_result(partial, context, catalog)
     assert partial_status == "ANSWERED"
     assert "2 entidades adicionales únicas" in partial_answer
     assert partial_findings and all(row["source"] == "fraud_network" for row in partial_findings)
-    no_tool = {"status": "EVIDENCE_BACKED", "findings": result["evidence_refs"], "consulted_tools": []}
+    no_tool = {"status": "EVIDENCE_BACKED", "intent": "ANALYSIS", "topics": ["NETWORK_RELATIONSHIPS"],
+        "findings": result["evidence_refs"], "consulted_tools": []}
     assert render_investigation_result(no_tool, context, catalog)[0] == "INSUFFICIENT"
 
 
@@ -235,7 +239,8 @@ def test_f14d2_fastapi_testclient_persists_source_typed_network_findings(monkeyp
             [{"id": "shared", "name": "get_shared_entities",
               "arguments": {"entity_ref": "ENTITY-0001"}}],
             [{"id": "final", "name": "__final__", "arguments": {
-                "status": "ANSWERED", "evidence_refs": refs, "limitation_codes": []}}],
+                "status": "ANSWERED", "intent": "ANALYSIS", "topics": ["NETWORK_RELATIONSHIPS"],
+                "evidence_refs": refs, "limitation_codes": []}}],
         ]), audit=audit)
 
     db_path = tmp_path / "f14d2-api.sqlite"
@@ -273,7 +278,7 @@ def test_f14d2_fastapi_testclient_persists_source_typed_network_findings(monkeyp
     assert payload["response_mode"] == "DETERMINISTIC_VERIFIED"
     assert payload["findings"] and all(item["source"] == "fraud_network" for item in payload["findings"])
     assert "2 entidades adicionales únicas" in payload["response"]
-    assert "no constituyen una conclusión de fraude" in payload["response"]
+    assert "no constituyen por sí solas una conclusión de fraude" in payload["response"]
 
     engine = make_engine(db_url)
     with engine.connect() as connection:

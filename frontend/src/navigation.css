@@ -1,0 +1,22 @@
+.shell.sidebar-collapsed .sidebar { width: 72px; padding: 16px 8px; }
+.shell.sidebar-collapsed .main { margin-left: 72px; }
+.sidebar .brand { min-height: 44px; position: relative; }
+.sidebar .collapse { display: grid; margin-left: auto; }
+.sidebar .brand > button.icon-btn.collapse { display: grid !important; visibility: visible !important; width: 28px; height: 28px; padding: 4px; color: #9aabc0; border: 1px solid #293950; background: #152035; border-radius: 6px; }
+.sidebar .nav-group { display: grid; gap: 3px; margin-bottom: 10px; }
+.sidebar .nav-group h2 { color: #64758e; font-size: 8px; letter-spacing: .8px; margin: 12px 10px 4px; }
+.sidebar .workspace { width: 100%; border-style: solid; background: transparent; text-align: left; }
+.sidebar .profile { min-width: 0; }
+.sidebar-collapsed .sidebar .brand { justify-content: center; padding: 0 0 18px; }
+.sidebar-collapsed .sidebar .brand .collapse { position: absolute; right: -5px; top: 0; width: 20px; height: 20px; padding: 0; background: #152035; border: 1px solid #293950; border-radius: 5px; }
+.sidebar-collapsed .sidebar .workspace { justify-content: center; padding: 0; margin: 0 0 20px; }
+.sidebar-collapsed .sidebar .nav-group { margin-bottom: 8px; }
+.sidebar-collapsed .sidebar .nav-item { justify-content: center; padding: 0; }
+.sidebar-collapsed .sidebar .side-status { justify-content: center; padding: 12px 4px; }
+.sidebar-collapsed .sidebar .profile { justify-content: center; padding: 12px 0 3px; gap: 3px; flex-wrap: wrap; }
+.sidebar-collapsed .sidebar .profile > svg { width: 13px; }
+.persistent-resolution-hidden { display: none !important; }
+@media (max-width: 800px) {
+  .shell.sidebar-collapsed .sidebar { width: 72px; }
+  .shell.sidebar-collapsed .main { margin-left: 0; }
+}

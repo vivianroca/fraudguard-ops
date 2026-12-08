@@ -218,13 +218,21 @@ def test_openrouter_adapter_mcp_tool_roundtrip_offline(monkeypatch):
             if len(requests) == 1:
                 message = {"role": "assistant", "content": None, "tool_calls": [{
                     "id": "call-synthetic-1", "type": "function", "function": {
-                        "name": "get_case_evidence", "arguments": '{"case_ref":"CASE-0001"}'}}]}
+                        "name": "get_case_evidence", "arguments": '{"case_ref":"CASE-0001","intent":"ANALYSIS"}'}}]}
                 finish = "tool_calls"
-            else:
+            elif len(requests) == 2:
                 message = {"role": "assistant", "content": json.dumps({
                     "evidence_refs": ["CASE-EV-0001"], "status": "ANSWERED",
-                    "limitation_codes": []})}
+                    "limitation_codes": [], "intent": "ANALYSIS", "topics": ["CASE_EVIDENCE"]})}
                 finish = "stop"
+            else:
+                message = {"role": "assistant", "content": None, "tool_calls": [{
+                    "id": "call-synthesis-1", "type": "function", "function": {
+                        "name": "__synthesis__", "arguments": json.dumps({"limitations": [],
+                            "claims": [{"kind": "FACT", "topics": ["CASE_EVIDENCE"],
+                                "evidence_refs": ["CASE-EV-0001"],
+                                "text": "La evidencia registrada corresponde al caso sintético."}]})}}]}
+                finish = "tool_calls"
             return httpx.Response(200, json={"id": f"synthetic-{len(requests)}",
                 "object": "chat.completion", "created": 1, "system_fingerprint": None,
                 "model": "deepseek/deepseek-v4.1-flash-1017", "choices": [{"index": 0,
@@ -233,6 +241,7 @@ def test_openrouter_adapter_mcp_tool_roundtrip_offline(monkeypatch):
                           "total_tokens": 60}}, request=request)
 
         monkeypatch.setattr("fraudguard.config.OPENROUTER_API_KEY", "synthetic-test-key")
+        monkeypatch.setattr("fraudguard.config.INVESTIGATOR_MAX_OUTPUT_TOKENS", 2000)
         audit = AuditStub()
         planner = OpenRouterToolPlanner(async_transport=httpx.MockTransport(handler))
         unavailable = {"status": "UNAVAILABLE", "reason": "fixture_only", "evidence_refs": []}
@@ -248,13 +257,16 @@ def test_openrouter_adapter_mcp_tool_roundtrip_offline(monkeypatch):
                     "get_community", "find_relationship_path")},
                 "get_data_availability": {"status": "AVAILABLE", "fraud_dna": "OFF",
                     "fraud_network": "OFF", "evidence_refs": []}}}
+        mcp_context["evidence_catalog"] = {"CASE-EV-0001": {
+            "source": "case", "summary": "fixture sintético verificable", "rule": "R04"}}
         result = await Investigator(planner=planner, audit=audit).investigate(
             question="¿Qué evidencia verificable tiene el caso sintético?",
             context=mcp_context, role="analista", investigation_id="c" * 32)
         assert result["status"] == "EVIDENCE_BACKED", (result, requests, audit.rows, planner.last_request_bytes)
         assert result["findings"] == ["CASE-EV-0001"]
-        assert len(requests) == 2
-        assert audit.emitted == 2
+        assert len(requests) == 3
+        assert result["claims"][0]["evidence_refs"] == ["CASE-EV-0001"]
+        assert audit.emitted == 3
         for request in requests:
             assert request["max_tokens"] == 2000
             assert "provider" in request, request.keys()
@@ -263,8 +275,9 @@ def test_openrouter_adapter_mcp_tool_roundtrip_offline(monkeypatch):
             assert request["provider"]["zdr"] is True
             assert request["provider"]["data_collection"] == "deny"
         assert "CASE-EV-0001" in json.dumps(requests[1])
+        assert "La evidencia registrada" not in json.dumps(requests[2])
         assert [request["model"] for request in requests] == [
-            "deepseek/deepseek-v4.1-flash-1017"] * 2
+            "deepseek/deepseek-v4.1-flash-1017"] * 3
 
     asyncio.run(run())
 
@@ -326,7 +339,8 @@ def test_openrouter_adapter_mcp_fraud_network_roundtrip_offline(monkeypatch):
                 "get_case": {"status": "AVAILABLE", "evidence_refs": []},
                 "get_case_evidence": {"status": "AVAILABLE", "evidence_refs": []},
                 "get_data_availability": {"status": "AVAILABLE", "fraud_dna": "OFF",
-                    "fraud_network": "AVAILABLE", "evidence_refs": []}},
+                    "fraud_network": "AVAILABLE", "evidence_refs": []},
+                "get_shared_entities": {"status": "AVAILABLE", "evidence_refs": shared_refs}},
             "network": {"snapshots": {"90": snapshot.model_dump(mode="json")},
                 "alias_to_entity": {"CASE-0001": target, "ENTITY-0001": target,
                     **{alias: entity for entity, alias in aliases.items()}},
@@ -341,12 +355,12 @@ def test_openrouter_adapter_mcp_fraud_network_roundtrip_offline(monkeypatch):
                 message = {"role": "assistant", "content": None, "tool_calls": [{
                     "id": "call-network-1", "type": "function", "function": {
                         "name": "get_shared_entities",
-                        "arguments": '{"entity_ref":"ENTITY-0001"}'}}]}
+                        "arguments": '{"entity_ref":"ENTITY-0001","intent":"ANALYSIS"}'}}]}
                 finish = "tool_calls"
             else:
                 message = {"role": "assistant", "content": json.dumps({
                     "evidence_refs": shared_refs[:1], "status": "ANSWERED",
-                    "limitation_codes": []})}
+                    "limitation_codes": [], "intent": "ANALYSIS", "topics": ["NETWORK_RELATIONSHIPS"]})}
                 finish = "stop"
             return httpx.Response(200, json={"id": f"network-{len(requests)}",
                 "object": "chat.completion", "created": 1,

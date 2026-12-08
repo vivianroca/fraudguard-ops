@@ -147,7 +147,8 @@ def test_investigator_renderer_accepts_only_consulted_integral_rag_evidence(monk
         "score": 0.8, "limitation": "Documental; recuperación no verifica verdad."}
     payload = {"tool": "search_fraud_memory", "result": {"status": "AVAILABLE",
         "evidence_refs": [ref], "results": [chunk]}}
-    result = {"status": "EVIDENCE_BACKED", "findings": [ref], "consulted_tools": [payload]}
+    result = {"status": "EVIDENCE_BACKED", "intent": "ANALYSIS", "topics": ["POLICY_DOCUMENTATION"],
+        "findings": [ref], "consulted_tools": [payload]}
     status, _answer, findings = render_investigation_result(result, {}, {})
     assert status == "ANSWERED"
     assert findings[0]["source"] == "fraud_memory"

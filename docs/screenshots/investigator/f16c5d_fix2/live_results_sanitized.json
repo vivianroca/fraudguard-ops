@@ -1,0 +1,27 @@
+{
+  "phase": "F16-C5D-FIX2",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
+  "run_id": "5584a7720b46",
+  "preflight": {
+    "authorized_cases": 27,
+    "session_budget_available_before_usd": 1.878320665
+  },
+  "stop_reason": "http_error",
+  "turns": [
+    {
+      "id": "01-prioritization",
+      "status_code": 422,
+      "status": "HTTP_ERROR",
+      "request": {
+        "continuity_token_present": false,
+        "conversation_id": null,
+        "run_id": "5584a7720b46",
+        "all_cases": true,
+        "case_ref_count": 0
+      }
+    }
+  ],
+  "caveats": [
+    "No credentials, prompt text, raw reasoning or continuity-token value was persisted."
+  ]
+}

@@ -13,11 +13,13 @@ import json
 import logging
 import re
 import threading
+import asyncio
+import uuid
 from contextlib import asynccontextmanager
 from typing import Literal, Optional
 
 import pandas as pd
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Path, Query, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -28,19 +30,30 @@ from fraudguard.audit import (AuditLog, casos, decisiones_analista, ejecuciones,
                               pasos_agente, revisiones_analista, solicitudes_http_llm)
 from fraudguard.auth import Principal, allow
 from fraudguard.orchestrator import PersistenceError, run_pipeline
+from fraudguard.investigator_performance import (PerformanceCollector, activate as activate_performance,
+    deactivate as deactivate_performance, emit as emit_performance)
 from fraudguard.schemas import (FraudMemorySearchRequest, InvestigationCompareRequest, InvestigationRequest,
                                 InvestigationUnifiedRequest,
-                                InvestigationResponse)
+                                InvestigationResponse, ResolutionAction, ResolutionRecommendation,
+                                ResolutionGroupCompareRequest,
+                                ResolutionRecommendationListResponse, ResolutionRun, ResolutionRunListItem, ResolutionRunListResponse,
+                                ResolutionRunStartRequest, ResolutionRunSummary, ResolutionRunView, ResolutionStatus)
 
 log = logging.getLogger("fraudguard.api")
 ARCHIVO_VALIDO = re.compile(r"^alerta_\d{8}_\d{4}\.csv$")
 _lock_bandeja = threading.Lock()
+_resolution_start_lock = threading.Lock()
+_resolution_start_inflight: set[tuple[str, str]] = set()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     AuditLog()  # crea el esquema si no existe
+    if config.RESOLUTION_ENABLED:
+        # Only additive, isolated Resolution tables; operational tables are untouched.
+        from fraudguard.resolution_store import create_schema
+        create_schema(AuditLog().engine)
     observabilidad.iniciar()
     if risk_model.DETAIL_PATH.exists():
         log.info("modelo de riesgo: %s", risk_model.version())
@@ -55,6 +68,38 @@ app = FastAPI(
                 "deterministas, LLM (LangChain + OpenRouter) sólo en la zona gris y revisión humana.",
     lifespan=lifespan,
 )
+
+
+class InvestigatorPerformanceMiddleware:
+    """Capture request timing and FastAPI serialization without observing payloads."""
+
+    def __init__(self, application):
+        self.application = application
+
+    async def __call__(self, scope, receive, send):
+        if (scope.get("type") != "http" or scope.get("method") != "POST"
+                or scope.get("path") != "/investigations/unified"):
+            await self.application(scope, receive, send)
+            return
+        collector = PerformanceCollector()
+        token = activate_performance(collector)
+
+        async def timed_send(message):
+            if message.get("type") == "http.response.start":
+                collector.http_status = int(message.get("status", 0)) or None
+                collector.record_since_mark("response_model_ready", "fastapi_response_serialization")
+            with collector.span("asgi_send"):
+                await send(message)
+
+        try:
+            with collector.span("api_request_total"):
+                await self.application(scope, receive, timed_send)
+        finally:
+            emit_performance(collector)
+            deactivate_performance(token)
+
+
+app.add_middleware(InvestigatorPerformanceMiddleware)
 
 
 # ------------------------------------------------------------------ esquemas
@@ -331,6 +376,372 @@ def registrar_revision(run_id: str, rev: Revision, user: Principal = Depends(all
     return {"run_id": run_id, "casos": len(decisiones), "revisados_uno_a_uno": len(manual), "correcciones": corr}
 
 
+# ------------------------------------------------------------------ Fraud Resolution (read-only API)
+def _resolution_engine():
+    if not config.RESOLUTION_ENABLED:
+        raise HTTPException(404, "Fraud Resolution no está habilitado")
+    from fraudguard.resolution_store import schema_available
+    audit = _audit()
+    if not schema_available(audit.engine):
+        raise HTTPException(503, "Almacenamiento de Fraud Resolution no está inicializado")
+    return audit, audit.engine
+
+
+def _resolution_run_access(resolution_run_id: str, user: Principal):
+    audit, engine = _resolution_engine()
+    from fraudguard.resolution_store import get_run
+    run = get_run(engine, resolution_run_id)
+    if run is None:
+        raise HTTPException(404, "Ejecución experimental no encontrada")
+    if user.role != "administrador" and run.owner_ref != user.subject:
+        raise HTTPException(404, "Ejecución experimental no encontrada")
+    # A recommendation cannot grant visibility to an operational run no longer present.
+    if not audit.query(select(ejecuciones.c.run_id).where(
+            ejecuciones.c.run_id == run.operational_run_id)):
+        raise HTTPException(404, "Ejecución experimental no encontrada")
+    return audit, engine, run
+
+
+def _resolution_run_view(run: ResolutionRun) -> ResolutionRunView:
+    return ResolutionRunView.model_validate(run.model_dump(exclude={
+        "owner_ref", "source_fingerprint", "policy_snapshot"}))
+
+
+def _check_resolution_response_size(value) -> None:
+    def jsonable(item):
+        if hasattr(item, "model_dump"):
+            return jsonable(item.model_dump(mode="json"))
+        if isinstance(item, dict):
+            return {key: jsonable(value) for key, value in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [jsonable(value) for value in item]
+        return item
+    value = jsonable(value)
+    payload = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(payload) > config.RESOLUTION_MAX_RESULT_BYTES:
+        raise HTTPException(413, "La respuesta experimental supera el límite; reduzca el tamaño de página")
+
+
+@app.get("/resolution/runs", response_model=ResolutionRunListResponse, tags=["fraud resolution"])
+def listar_resolution_runs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                           operational_run_id: Optional[str] = Query(
+                               default=None, min_length=12, max_length=32, pattern=r"^[a-f0-9]{12,32}$"),
+                           status: Optional[ResolutionStatus] = None,
+                           user: Principal = Depends(allow("analista", "administrador"))):
+    audit, engine = _resolution_engine()
+    if operational_run_id and not audit.query(select(ejecuciones.c.run_id).where(
+            ejecuciones.c.run_id == operational_run_id)):
+        raise HTTPException(404, "Ejecución operativa no encontrada")
+    from fraudguard.resolution_store import list_runs
+    owner = None if user.role == "administrador" else user.subject
+    rows, total = list_runs(engine, owner_ref=owner, operational_run_id=operational_run_id,
+                            status=status, limit=limit, offset=offset)
+    list_fields = {"resolution_run_id", "operational_run_id", "status", "started_at", "finished_at",
+                   "eligible_cases", "processed_cases", "recommendation_count", "shadow_mode"}
+    response = {"items": [ResolutionRunListItem.model_validate(row.model_dump(include=list_fields)) for row in rows], "limit": limit,
+                "offset": offset, "total": total}
+    _check_resolution_response_size(response)
+    return response
+
+
+@app.get("/resolution/capabilities", tags=["fraud resolution"])
+def resolution_capabilities(user: Principal = Depends(allow("analista", "administrador"))):
+    """Expose safe feature availability and bounded runtime limits, never credentials."""
+    return {"enabled": bool(config.RESOLUTION_ENABLED), "shadow_mode_required": True,
+        "deterministic_start_available": bool(config.RESOLUTION_ENABLED),
+        "generative_start_available": bool(config.RESOLUTION_ENABLED and config.RESOLUTION_LLM_ENABLED
+                                             and config.OPENROUTER_API_KEY and user.role == "administrador"),
+        "generative_requires_administrator": True,
+        "max_cases": config.RESOLUTION_MAX_CASES_PER_RUN,
+        "max_cost_usd_per_run": config.RESOLUTION_MAX_COST_USD,
+        "max_output_tokens": config.RESOLUTION_MAX_OUTPUT_TOKENS,
+        "deadline_seconds": config.RESOLUTION_DEADLINE_SECONDS,
+        "profiles": ["STRICT", "BALANCED", "FLEXIBLE", "CUSTOM"]}
+
+
+@app.get("/resolution/rule-catalog", tags=["fraud resolution"])
+def resolution_rule_catalog(user: Principal = Depends(allow("analista", "administrador"))):
+    """Read-only presentation names from the existing operational rule catalog."""
+    try:
+        catalog = json.loads(config.RULES_PATH.read_text(encoding="utf-8")).get("reglas", {})
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "El catálogo de reglas no está disponible") from exc
+    return {"rules": [{"rule_id": rule_id, "name": str(value.get("nombre", rule_id)),
+                       "critical": bool(value.get("dura", False))}
+                      for rule_id, value in sorted(catalog.items()) if isinstance(value, dict)]}
+
+
+def _resolution_start_background(resolution_run_id: str, operational_run_id: str, owner_ref: str,
+                                 policy_profile: str, policy_overrides: dict,
+                                 execution_mode: str) -> None:
+    key = (operational_run_id, owner_ref)
+    try:
+        from fraudguard.resolution_agent import ResolutionAgent
+        audit = _audit()
+        asyncio.run(ResolutionAgent(engine=audit.engine, audit=audit).execute(
+            operational_run_id=operational_run_id, owner_ref=owner_ref,
+            resolution_run_id=resolution_run_id, policy_profile=policy_profile,
+            policy_overrides=policy_overrides,
+            planner_case_refs=set() if execution_mode == "deterministic" else None))
+    except Exception as exc:
+        # Never persist request content or exception messages in application logs.
+        log.error("resolution_background_execution_failed id=%s error_type=%s",
+                  resolution_run_id, type(exc).__name__)
+    finally:
+        with _resolution_start_lock:
+            _resolution_start_inflight.discard(key)
+
+
+@app.post("/resolution/runs/start", status_code=202, tags=["fraud resolution"])
+def start_resolution_from_workspace(req: ResolutionRunStartRequest, background_tasks: BackgroundTasks,
+        user: Principal = Depends(allow("analista", "administrador"))):
+    """Queue one explicit, non-blocking, shadow-only run; no schedule or operational writes."""
+    if not config.RESOLUTION_ENABLED:
+        raise HTTPException(404, "Fraud Resolution no está habilitado")
+    if config.RESOLUTION_SHADOW_MODE is not True or req.shadow_mode is not True:
+        raise HTTPException(409, "Shadow Mode es obligatorio")
+    if req.execution_mode == "generative" and (user.role != "administrador"
+            or not config.RESOLUTION_LLM_ENABLED or not config.OPENROUTER_API_KEY):
+        raise HTTPException(403, "La ejecución generativa no está habilitada para esta sesión")
+    audit = _audit()
+    with audit.engine.connect() as conn:
+        operational = conn.execute(select(ejecuciones.c.estado, ejecuciones.c.n_casos).where(
+            ejecuciones.c.run_id == req.operational_run_id)).first()
+    if operational is None or operational.estado != "completado":
+        raise HTTPException(404, "La ejecución operativa no está disponible o no está completada")
+    if not 1 <= int(operational.n_casos or 0) <= config.RESOLUTION_MAX_CASES_PER_RUN:
+        raise HTTPException(422, "La población supera los límites configurados de Resolution")
+    from fraudguard.resolution_store import list_runs
+    owner = None if user.role == "administrador" else user.subject
+    with _resolution_start_lock:
+        active_key = (req.operational_run_id, user.subject)
+        if active_key in _resolution_start_inflight:
+            raise HTTPException(409, "Ya existe una ejecución Resolution activa para este alcance")
+        existing, _ = list_runs(audit.engine, owner_ref=owner,
+            operational_run_id=req.operational_run_id, status="RUNNING", limit=100, offset=0)
+        if existing:
+            raise HTTPException(409, "Ya existe una ejecución Resolution activa para esta ejecución operativa")
+        _resolution_start_inflight.add(active_key)
+    resolution_run_id = uuid.uuid4().hex
+    background_tasks.add_task(_resolution_start_background, resolution_run_id,
+        req.operational_run_id, user.subject, req.policy_profile,
+        req.policy_overrides, req.execution_mode)
+    return {"resolution_run_id": resolution_run_id, "status": "CREATED",
+        "operational_run_id": req.operational_run_id, "policy_profile": req.policy_profile,
+        "execution_mode": req.execution_mode, "shadow_mode": True,
+        "status_url": f"/resolution/runs/{resolution_run_id}"}
+
+
+@app.get("/resolution/runs/{resolution_run_id}", response_model=ResolutionRunView,
+         tags=["fraud resolution"])
+def detalle_resolution_run(resolution_run_id: str = Path(..., min_length=32, max_length=32,
+                                                          pattern=r"^[a-f0-9]{32}$"),
+                           user: Principal = Depends(allow("analista", "administrador"))):
+    _, _, run = _resolution_run_access(resolution_run_id, user)
+    return _resolution_run_view(run)
+
+
+@app.get("/resolution/runs/{resolution_run_id}/recommendations",
+         response_model=ResolutionRecommendationListResponse, tags=["fraud resolution"])
+def listar_resolution_recommendations(resolution_run_id: str,
+                                      limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                                      action: Optional[ResolutionAction] = None,
+                                      user: Principal = Depends(allow("analista", "administrador"))):
+    _, engine, _ = _resolution_run_access(resolution_run_id, user)
+    from fraudguard.resolution_store import list_recommendations
+    rows, total = list_recommendations(engine, resolution_run_id, action=action,
+                                       limit=limit, offset=offset)
+    response = {"items": rows, "limit": limit, "offset": offset, "total": total}
+    _check_resolution_response_size(response)
+    return response
+
+
+@app.get("/resolution/runs/{resolution_run_id}/summary", response_model=ResolutionRunSummary,
+         tags=["fraud resolution"])
+def resumen_resolution_run(resolution_run_id: str,
+                           user: Principal = Depends(allow("analista", "administrador"))):
+    _, engine, run = _resolution_run_access(resolution_run_id, user)
+    from fraudguard.resolution_store import action_counts
+    return {"resolution_run_id": run.resolution_run_id, "operational_run_id": run.operational_run_id,
+            "status": run.status, "eligible_cases": run.eligible_cases,
+            "processed_cases": run.processed_cases, "recommendation_count": run.recommendation_count,
+            "abstention_count": run.abstention_count, "error_count": run.error_count,
+            "actions": action_counts(engine, run.resolution_run_id), "started_at": run.started_at,
+            "finished_at": run.finished_at, "shadow_mode": True}
+
+
+@app.get("/resolution/runs/{resolution_run_id}/recommendations/{recommendation_id}",
+         response_model=ResolutionRecommendation, tags=["fraud resolution"])
+def detalle_resolution_recommendation(resolution_run_id: str, recommendation_id: str,
+                                      user: Principal = Depends(allow("analista", "administrador"))):
+    _, engine, _ = _resolution_run_access(resolution_run_id, user)
+    if not re.fullmatch(r"[a-f0-9]{32}", recommendation_id):
+        raise HTTPException(404, "Recomendación experimental no encontrada")
+    from fraudguard.resolution_store import get_recommendation
+    recommendation = get_recommendation(engine, resolution_run_id, recommendation_id)
+    if recommendation is None:
+        raise HTTPException(404, "Recomendación experimental no encontrada")
+    _check_resolution_response_size(recommendation)
+    return recommendation
+
+
+def _resolution_analytics_call(resolution_run_id: str, user: Principal, method: str, **kwargs):
+    _, engine, _ = _resolution_run_access(resolution_run_id, user)
+    from fraudguard import resolution_analytics
+    try:
+        result = getattr(resolution_analytics, method)(engine, resolution_run_id, **kwargs)
+    except KeyError as exc:
+        raise HTTPException(404, "Ejecución experimental no encontrada") from exc
+    except PermissionError as exc:
+        raise HTTPException(403, "Caso fuera del alcance de esta ejecución") from exc
+    except ValueError as exc:
+        raise HTTPException(422, "Filtro analítico inválido") from exc
+    _check_resolution_response_size(result)
+    return result
+
+
+@app.get("/resolution/runs/{resolution_run_id}/analytics/candidates", tags=["fraud resolution"])
+def resolution_candidates(resolution_run_id: str, limit: int = Query(50, ge=1, le=100),
+        offset: int = Query(0, ge=0), action: Optional[ResolutionAction] = None,
+        priority: Optional[str] = Query(default=None, max_length=24),
+        category: Optional[str] = Query(default=None, max_length=40),
+        score_min: Optional[float] = Query(default=None, ge=0, le=1),
+        score_max: Optional[float] = Query(default=None, ge=0, le=1),
+        score_type: str = Query(default="model_score", pattern="^(model_score|rule_score)$"),
+        origin: Optional[str] = Query(default=None, max_length=40),
+        validation_status: Optional[str] = Query(default=None, max_length=20),
+        order_by: str = Query(default="case_ref", pattern="^(case_ref|action|created_at|recommendation_origin|priority|category|model_score|rule_score|proposal_validation_status)$"),
+        descending: bool = False, rule_id: Optional[str] = Query(default=None, max_length=3),
+        evidence_source: Optional[str] = Query(default=None, max_length=40),
+        evidence_state: Optional[str] = Query(default=None, pattern="^(AVAILABLE|UNAVAILABLE|NOT_EVALUABLE)$"),
+        case_refs: Optional[list[str]] = Query(default=None, max_length=200),
+        search: Optional[str] = Query(default=None, max_length=80),
+        user: Principal = Depends(allow("analista", "administrador"))):
+    return _resolution_analytics_call(resolution_run_id, user, "candidates", limit=limit, offset=offset,
+        action=action, priority=priority, category=category, score_min=score_min, score_max=score_max,
+        score_type=score_type,
+        origin=origin, validation_status=validation_status, order_by=order_by, descending=descending,
+        rule_id=rule_id, evidence_source=evidence_source, evidence_state=evidence_state,
+        case_refs=case_refs, search=search)
+
+
+@app.get("/resolution/runs/{resolution_run_id}/analytics/summary", tags=["fraud resolution"])
+def resolution_analytics_summary(resolution_run_id: str,
+        user: Principal = Depends(allow("analista", "administrador"))):
+    return _resolution_analytics_call(resolution_run_id, user, "summary")
+
+
+def _resolution_population_filters(action, priority, category, score_min, score_max,
+        score_type, origin, validation_status, rule_id, evidence_source, evidence_state, search):
+    # FastAPI telemetry wrappers may pass StrEnum query values as plain strings.
+    # Both representations are already constrained by the endpoint contract.
+    return {"action": getattr(action, "value", action), "priority": priority,
+        "category": category, "score_min": score_min, "score_max": score_max,
+        "score_type": score_type, "origin": origin, "validation_status": validation_status,
+        "rule_id": rule_id, "evidence_source": evidence_source,
+        "evidence_state": evidence_state, "search": search}
+
+
+@app.get("/resolution/runs/{resolution_run_id}/analytics/blockers", tags=["fraud resolution"])
+def resolution_blockers(resolution_run_id: str,
+        scope: str = Query("FULL_POPULATION", pattern="^(FULL_POPULATION|FILTERED_POPULATION)$"),
+        action: Optional[ResolutionAction] = None,
+        priority: Optional[str] = Query(default=None, max_length=24),
+        category: Optional[str] = Query(default=None, max_length=40),
+        score_min: Optional[float] = Query(default=None, ge=0, le=1),
+        score_max: Optional[float] = Query(default=None, ge=0, le=1),
+        score_type: str = Query(default="model_score", pattern="^(model_score|rule_score)$"),
+        origin: Optional[str] = Query(default=None, max_length=40),
+        validation_status: Optional[str] = Query(default=None, max_length=20),
+        rule_id: Optional[str] = Query(default=None, max_length=3),
+        evidence_source: Optional[str] = Query(default=None, max_length=40),
+        evidence_state: Optional[str] = Query(default=None, pattern="^(AVAILABLE|UNAVAILABLE|NOT_EVALUABLE)$"),
+        search: Optional[str] = Query(default=None, max_length=80),
+        user: Principal = Depends(allow("analista", "administrador"))):
+    filters = _resolution_population_filters(action, priority, category, score_min, score_max,
+        score_type, origin, validation_status, rule_id, evidence_source, evidence_state, search)
+    if scope == "FULL_POPULATION" and any(value is not None for key, value in filters.items() if key != "score_type"):
+        raise HTTPException(422, "Seleccione FILTERED_POPULATION para aplicar filtros analíticos")
+    if scope == "FILTERED_POPULATION":
+        return _resolution_analytics_call(resolution_run_id, user, "filtered_blockers", **filters)
+    return _resolution_analytics_call(resolution_run_id, user, "blockers")
+
+
+@app.get("/resolution/runs/{resolution_run_id}/analytics/distribution", tags=["fraud resolution"])
+def resolution_distribution(resolution_run_id: str,
+        scope: str = Query("FULL_POPULATION", pattern="^(FULL_POPULATION|FILTERED_POPULATION)$"),
+        action: Optional[ResolutionAction] = None,
+        priority: Optional[str] = Query(default=None, max_length=24),
+        category: Optional[str] = Query(default=None, max_length=40),
+        score_min: Optional[float] = Query(default=None, ge=0, le=1),
+        score_max: Optional[float] = Query(default=None, ge=0, le=1),
+        score_type: str = Query(default="model_score", pattern="^(model_score|rule_score)$"),
+        origin: Optional[str] = Query(default=None, max_length=40),
+        validation_status: Optional[str] = Query(default=None, max_length=20),
+        rule_id: Optional[str] = Query(default=None, max_length=3),
+        evidence_source: Optional[str] = Query(default=None, max_length=40),
+        evidence_state: Optional[str] = Query(default=None, pattern="^(AVAILABLE|UNAVAILABLE|NOT_EVALUABLE)$"),
+        search: Optional[str] = Query(default=None, max_length=80),
+        user: Principal = Depends(allow("analista", "administrador"))):
+    filters = _resolution_population_filters(action, priority, category, score_min, score_max,
+        score_type, origin, validation_status, rule_id, evidence_source, evidence_state, search)
+    if scope == "FULL_POPULATION" and any(value is not None for key, value in filters.items() if key != "score_type"):
+        raise HTTPException(422, "Seleccione FILTERED_POPULATION para aplicar filtros analíticos")
+    if scope == "FILTERED_POPULATION":
+        return _resolution_analytics_call(resolution_run_id, user, "filtered_distribution", **filters)
+    return _resolution_analytics_call(resolution_run_id, user, "distribution")
+
+
+@app.get("/resolution/runs/{resolution_run_id}/analytics/generative-impact", tags=["fraud resolution"])
+def resolution_generative_impact(resolution_run_id: str, user: Principal = Depends(allow("analista", "administrador"))):
+    return _resolution_analytics_call(resolution_run_id, user, "generative_impact")
+
+
+@app.get("/resolution/runs/{resolution_run_id}/analytics/performance", tags=["fraud resolution"])
+def resolution_performance(resolution_run_id: str, user: Principal = Depends(allow("analista", "administrador"))):
+    return _resolution_analytics_call(resolution_run_id, user, "performance")
+
+
+@app.get("/resolution/runs/{resolution_run_id}/analytics/policy-comparison", tags=["fraud resolution"])
+def resolution_policy_comparison(resolution_run_id: str,
+        custom_overrides: Optional[str] = Query(default=None, max_length=2400),
+        user: Principal = Depends(allow("analista", "administrador"))):
+    _, engine, run = _resolution_run_access(resolution_run_id, user)
+    from fraudguard.resolution_analytics import policy_comparison
+    try:
+        overrides = json.loads(custom_overrides) if custom_overrides is not None else None
+        if overrides is not None and not isinstance(overrides, dict):
+            raise ValueError("custom_policy_overrides_must_be_object")
+        result = policy_comparison(engine, run, overrides)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(422, "No fue posible simular las políticas sobre el snapshot autorizado") from exc
+    _check_resolution_response_size(result)
+    return result
+
+
+@app.get("/resolution/runs/{resolution_run_id}/analytics/compare", tags=["fraud resolution"])
+def resolution_compare_groups(resolution_run_id: str,
+        group_a: list[str] = Query(..., min_length=1, max_length=200),
+        group_b: Optional[list[str]] = Query(default=None, min_length=1, max_length=200),
+        user: Principal = Depends(allow("analista", "administrador"))):
+    try:
+        req = ResolutionGroupCompareRequest(group_a=group_a, group_b=group_b)
+    except Exception as exc:
+        raise HTTPException(422, "Grupos de comparación inválidos") from exc
+    return _resolution_analytics_call(resolution_run_id, user, "compare_groups",
+        group_a=req.group_a, group_b=req.group_b)
+
+
+@app.get("/resolution/runs/{resolution_run_id}/analytics/recommendations/{case_ref}", tags=["fraud resolution"])
+def resolution_explain(resolution_run_id: str,
+        case_ref: str = Path(..., min_length=9, max_length=9, pattern=r"^CASE-\d{4}$"),
+        user: Principal = Depends(allow("analista", "administrador"))):
+    result = _resolution_analytics_call(resolution_run_id, user, "explain", case_ref=case_ref)
+    if result is None:
+        raise HTTPException(404, "Recomendación no encontrada")
+    return result
+
+
 @app.post("/investigations", response_model=InvestigationResponse, tags=["investigación"],
           dependencies=[Depends(allow("analista", "administrador"))])
 async def investigar(req: InvestigationRequest,
@@ -338,13 +749,22 @@ async def investigar(req: InvestigationRequest,
     """Consulta de solo lectura, aislada a un caso. Deshabilitada por defecto."""
     if not config.INVESTIGATOR_ENABLED:
         raise HTTPException(404, "Investigator no está habilitado")
-    from fraudguard.investigator_service import InvestigatorServiceError, investigate_case
+    from fraudguard.investigator_service import (InvestigatorConversationContextInvalid,
+        InvestigatorServiceError, investigate_case)
     try:
         return await investigate_case(req, user)
+    except InvestigatorConversationContextInvalid as exc:
+        raise HTTPException(exc.status_code, exc.public_message) from exc
     except InvestigatorServiceError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
-    except (PermissionError, ValueError) as exc:
-        raise HTTPException(422, "Consulta rechazada por validación de alcance") from exc
+    except PermissionError as exc:
+        raise HTTPException(403, "No tiene autorización para esta investigación") from exc
+    except ValueError as exc:
+        # Request-body validation is handled by FastAPI before entering this handler.
+        # A ValueError here is an internal/service failure, never proof of scope abuse.
+        log.error("investigator_internal_validation_failure exception_type=%s",
+                  type(exc).__name__)
+        raise HTTPException(500, "No se pudo completar la investigación") from exc
 
 
 @app.post("/investigations/compare", response_model=InvestigationResponse,
@@ -354,13 +774,20 @@ async def investigar_comparativo(req: InvestigationCompareRequest,
     """Read-only comparison inside one completed run; aliases are re-resolved server-side."""
     if not config.INVESTIGATOR_ENABLED:
         raise HTTPException(404, "Investigator no está habilitado")
-    from fraudguard.investigator_service import InvestigatorServiceError, investigate_case
+    from fraudguard.investigator_service import (InvestigatorConversationContextInvalid,
+        InvestigatorServiceError, investigate_case)
     try:
         return await investigate_case(req, user)
+    except InvestigatorConversationContextInvalid as exc:
+        raise HTTPException(exc.status_code, exc.public_message) from exc
     except InvestigatorServiceError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
-    except (PermissionError, ValueError) as exc:
-        raise HTTPException(422, "Consulta rechazada por validación de alcance") from exc
+    except PermissionError as exc:
+        raise HTTPException(403, "No tiene autorización para esta investigación") from exc
+    except ValueError as exc:
+        log.error("investigator_internal_validation_failure exception_type=%s",
+                  type(exc).__name__)
+        raise HTTPException(500, "No se pudo completar la investigación") from exc
 
 
 @app.post("/investigations/unified", response_model=InvestigationResponse,
@@ -370,13 +797,20 @@ async def investigar_unificado(req: InvestigationUnifiedRequest,
     """One read-only endpoint chooses single, selected-case, or complete-run scope server-side."""
     if not config.INVESTIGATOR_ENABLED:
         raise HTTPException(404, "Investigator no está habilitado")
-    from fraudguard.investigator_service import InvestigatorServiceError, investigate_case
+    from fraudguard.investigator_service import (InvestigatorConversationContextInvalid,
+        InvestigatorServiceError, investigate_case)
     try:
         return await investigate_case(req, user)
+    except InvestigatorConversationContextInvalid as exc:
+        raise HTTPException(exc.status_code, exc.public_message) from exc
     except InvestigatorServiceError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
-    except (PermissionError, ValueError) as exc:
-        raise HTTPException(422, "Consulta rechazada por validación de alcance") from exc
+    except PermissionError as exc:
+        raise HTTPException(403, "No tiene autorización para esta investigación") from exc
+    except ValueError as exc:
+        log.error("investigator_internal_validation_failure exception_type=%s",
+                  type(exc).__name__)
+        raise HTTPException(500, "No se pudo completar la investigación") from exc
 
 
 @app.get("/investigations/availability", tags=["investigación"],

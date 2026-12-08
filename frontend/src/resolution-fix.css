@@ -1,0 +1,66 @@
+.resolution-global-header{position:relative;top:auto;backdrop-filter:none}
+.resolution-tabs{display:flex;gap:5px;overflow-x:auto;border-bottom:1px solid #2a3a53;margin:0 0 10px;padding:0 2px}
+.resolution-tabs button{flex:none;background:transparent;border:0;border-bottom:2px solid transparent;padding:10px 12px;color:#91a0b4;font-size:11px;cursor:pointer}
+.resolution-tabs button[aria-selected=true]{border-color:#2dd4bf;color:#e8fffb;font-weight:700}
+.resolution-filter-title{flex-wrap:wrap}.resolution-filter-title>span{margin-left:auto}.resolution-filterbar.collapsed{padding-bottom:8px}.active-filter-chips.compact{margin-top:7px}
+.resolution-run-pages{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:3px;color:#74859b;font-size:8px}.resolution-run-pages .text-btn{padding:2px 4px;font-size:8px}
+.resolution-analysis-column[data-active-tab="Overview"] .resolution-panel[data-panel-id="scores"],
+.resolution-analysis-column[data-active-tab="Overview"] .resolution-panel[data-panel-id="rules"],
+.resolution-analysis-column[data-active-tab="Overview"] .resolution-panel[data-panel-id="blockers"],
+.resolution-analysis-column[data-active-tab="Overview"] .resolution-panel[data-panel-id="groups"],
+.resolution-analysis-column[data-active-tab="Overview"] .resolution-panel[data-panel-id="policies"],
+.resolution-analysis-column[data-active-tab="Overview"] .resolution-panel[data-panel-id="generative"],
+.resolution-analysis-column[data-active-tab="Recommendations"] .resolution-panels,
+.resolution-analysis-column[data-active-tab="EDA"] .resolution-panel[data-panel-id="recommendations"],
+.resolution-analysis-column[data-active-tab="EDA"] .resolution-panel[data-panel-id="groups"],
+.resolution-analysis-column[data-active-tab="EDA"] .resolution-panel[data-panel-id="policies"],
+.resolution-analysis-column[data-active-tab="EDA"] .resolution-panel[data-panel-id="generative"],
+.resolution-analysis-column[data-active-tab="Group Comparison"] .resolution-panel:not([data-panel-id="groups"]),
+.resolution-analysis-column[data-active-tab="Policy Simulation"] .resolution-panel:not([data-panel-id="policies"]),
+.resolution-analysis-column[data-active-tab="AI Impact"] .resolution-panel:not([data-panel-id="generative"]),
+.resolution-analysis-column:not([data-active-tab="Recommendations"]) .resolution-recommendations,
+.resolution-analysis-column:not([data-active-tab="Policy Simulation"]) .resolution-customize{display:none!important}
+.resolution-analysis-column[data-active-tab="Overview"] .resolution-panel[data-panel-id="recommendations"],
+.resolution-analysis-column[data-active-tab="Overview"] .resolution-panel[data-panel-id="coverage"],
+.resolution-analysis-column[data-active-tab="EDA"] .resolution-panel[data-panel-id="scores"],
+.resolution-analysis-column[data-active-tab="EDA"] .resolution-panel[data-panel-id="rules"],
+.resolution-analysis-column[data-active-tab="EDA"] .resolution-panel[data-panel-id="coverage"],
+.resolution-analysis-column[data-active-tab="EDA"] .resolution-panel[data-panel-id="blockers"]{display:block}
+.resolution-copilot.closed .copilot-content{display:none}
+.resolution-copilot.closed{height:auto;min-height:130px}
+.group-tools{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:8px;color:#9baabe;font-size:10px}
+.group-tools>span{margin-right:auto}.group-tools .secondary{font-size:9px;padding:6px 8px}
+.group-builder{align-items:start}.group-editor{display:grid;gap:7px;padding:9px;background:#0e1829;border:1px solid #26354b;border-radius:7px;min-width:0}
+.group-editor>label{display:grid;gap:4px;color:#91a0b4;font-size:9px}.group-editor input{min-width:0;padding:6px 7px;background:#101a2b;border:1px solid #34445b;border-radius:4px;color:#e2eaf3;font-size:10px}
+.group-editor>strong{font-size:11px;color:#e6edf5}.group-criteria{font-size:8px;line-height:1.4;color:#8291a5;overflow-wrap:anywhere}
+.group-editor-actions{display:flex;flex-wrap:wrap;gap:5px}.group-editor-actions .secondary,.group-editor-actions .text-btn{font-size:8px;padding:5px 6px}
+.group-members{display:flex;flex-wrap:wrap;gap:4px;max-height:126px;overflow:auto}.group-members>span{display:inline-flex;align-items:center;gap:4px;padding:3px 5px;background:#17253a;border:1px solid #293950;border-radius:4px;color:#b9c6d6;font-size:8px}.group-members button{display:grid;place-items:center;padding:0;border:0;background:transparent;color:#9cabbc;cursor:pointer}
+.answer-partial-note{padding:7px 9px;border-left:2px solid #fbbf24;background:#2a2415;color:#f5d681;font-size:11px;line-height:1.45}
+.resolution-copilot .copilot-content[aria-hidden=true]{display:none}
+.resolution-context-controls{grid-template-columns:repeat(4,minmax(0,1fr));align-items:end}
+.resolution-header-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.resolution-header-actions .primary,.resolution-header-actions .secondary{height:34px}
+.resolution-analysis-column[data-active-tab="Group Comparison"] .resolution-panels,
+.resolution-analysis-column[data-active-tab="Policy Simulation"] .resolution-panels,
+.resolution-analysis-column[data-active-tab="AI Impact"] .resolution-panels{grid-template-columns:minmax(0,1fr)}
+.analysis-population-control{display:flex;align-items:end;gap:12px;margin:-1px 0 10px;padding:9px 11px;background:#111d30;border-left:2px solid #8b5cf6;color:#aab8c9}
+.analysis-population-control label{display:grid;gap:4px;font-size:10px;color:#9aa9bc}.analysis-population-control select{min-width:190px;padding:6px 8px}.analysis-population-control>span{font-size:10px}
+.group-case-explorer{margin-top:10px;padding:10px;background:#0e1829;border:1px solid #26354b;border-radius:7px}
+.group-case-explorer>header{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:7px}
+.group-case-explorer>header>div{display:grid;gap:2px;margin-right:auto}.group-case-explorer>header b{font-size:10px}.group-case-explorer>header small,.group-case-explorer>header>span{font-size:9px;color:#8797ad}
+.group-case-explorer>header button{font-size:8px;padding:5px 6px}
+.group-case-rows{max-height:250px;overflow-y:auto;border:1px solid #25354d;border-radius:5px}
+.group-case-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-bottom:1px solid #25354d}
+.group-case-row:last-child{border-bottom:0}.group-case-row label{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;font-size:9px}.group-case-row label>small{flex-basis:100%;padding-left:20px;color:#8998ad}.group-case-row input{accent-color:#2dd4bf}.group-case-row .resolution-action-badge{font-size:8px}
+.resolution-copilot{min-height:0}.resolution-copilot .copilot-content{display:flex;flex:1 1 auto;flex-direction:column;min-height:0;overflow:hidden}
+.resolution-copilot .unified-investigator{display:flex;flex:1 1 0;flex-direction:column;min-height:0;overflow:hidden}
+.resolution-copilot .unified-investigator .investigator-workspace{height:auto;max-height:none;min-height:0;flex:1 1 0;overflow:hidden}
+.resolution-copilot .unified-investigator .chat-history{flex:1 1 0;min-height:0;max-height:none;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
+.resolution-copilot .unified-investigator .chat-composer{flex:0 0 auto}
+.resolution-copilot .chat-turn{font-family:inherit;font-size:11px;line-height:1.5}
+.resolution-copilot .chat-turn .answer-text{font-family:inherit;font-size:12px;line-height:1.55;margin:7px 0}
+.resolution-copilot .chat-turn>p,.resolution-copilot .chat-turn .answer-finding p{font-family:inherit;font-size:11px;line-height:1.5}
+.resolution-copilot .answer-details summary{font-size:10px}.resolution-copilot .answer-finding{font-size:10px}.resolution-copilot .answer-finding b,.resolution-copilot .answer-finding code{font-size:9px}
+@media(max-width:1450px){.resolution-main-layout{grid-template-columns:minmax(0,1fr) minmax(310px,var(--copilot-width,350px))}}
+@media(max-width:1100px){.resolution-main-layout{grid-template-columns:minmax(0,1fr)}.resolution-copilot{position:relative;top:auto;height:560px;max-height:none}.resolution-copilot.closed{position:relative;justify-self:end}.resolution-context-controls{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.resolution-tabs button{padding:9px 8px;font-size:10px}.resolution-filter-title>span{width:100%;margin:0}.resolution-filter-title .text-btn{font-size:9px}.group-builder{grid-template-columns:1fr}.resolution-context-controls{grid-template-columns:minmax(0,1fr)}.resolution-header-actions{display:grid;grid-template-columns:1fr 1fr}.resolution-header-actions .primary{grid-column:1/-1}.analysis-population-control{align-items:flex-start;flex-direction:column}.analysis-population-control select{width:100%}.group-case-row label>small{padding-left:0}}

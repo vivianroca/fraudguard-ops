@@ -1,0 +1,290 @@
+{
+  "operational_run_selected": true,
+  "resolution_run_selected": true,
+  "overview_kpis_and_charts": true,
+  "eda_full_population_cases": 27,
+  "filtered_population_cases": 11,
+  "filtered_action_abstain_cases": 9,
+  "recommendation_selection_persisted_across_tabs": true,
+  "group_comparison": {
+    "group_a": 1,
+    "group_b": 1,
+    "filtered_group_a": 9,
+    "filtered_group_b": 1,
+    "complement_built": 26
+  },
+  "policy_profiles_and_custom_recalculation": true,
+  "ai_impact_persisted_zero_coverage_visible": true,
+  "copilot_scopes": [
+    {
+      "all_cases": true,
+      "case_count": 0,
+      "has_resolution_id": true,
+      "has_groups": false
+    },
+    {
+      "all_cases": true,
+      "case_count": 0,
+      "has_resolution_id": true,
+      "has_groups": false
+    },
+    {
+      "all_cases": false,
+      "case_count": 9,
+      "has_resolution_id": true,
+      "has_groups": false
+    },
+    {
+      "all_cases": false,
+      "case_count": 1,
+      "has_resolution_id": true,
+      "has_groups": false
+    },
+    {
+      "all_cases": false,
+      "case_count": 1,
+      "has_resolution_id": true,
+      "has_groups": false
+    },
+    {
+      "all_cases": false,
+      "case_count": 10,
+      "has_resolution_id": true,
+      "has_groups": true
+    }
+  ],
+  "conversation_continuity": true,
+  "long_response_scroll": {
+    "clientHeight": 374,
+    "scrollHeight": 8532
+  },
+  "page_errors": [],
+  "provider_calls": 0,
+  "investigator_requests_intercepted": 6,
+  "responsive": [
+    {
+      "viewport": "1280x800",
+      "noHorizontalOverflow": true
+    },
+    {
+      "viewport": "1440x900",
+      "noHorizontalOverflow": true
+    },
+    {
+      "viewport": "1920x1080",
+      "noHorizontalOverflow": true
+    }
+  ],
+  "api_analytics_responses": [
+    {
+      "path": "/resolution/capabilities",
+      "status": 200,
+      "query": ""
+    },
+    {
+      "path": "/resolution/rule-catalog",
+      "status": 200,
+      "query": ""
+    },
+    {
+      "path": "/resolution/runs",
+      "status": 200,
+      "query": "limit=20&offset=0"
+    },
+    {
+      "path": "/resolution/runs",
+      "status": 200,
+      "query": "limit=20&offset=0&operational_run_id=5584a7720b46"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b",
+      "status": 200,
+      "query": ""
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/distribution",
+      "status": 200,
+      "query": "scope=FULL_POPULATION"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/blockers",
+      "status": 200,
+      "query": "scope=FULL_POPULATION"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/generative-impact",
+      "status": 200,
+      "query": ""
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/summary",
+      "status": 200,
+      "query": ""
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=0&order_by=case_ref&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/performance",
+      "status": 200,
+      "query": ""
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/policy-comparison",
+      "status": 200,
+      "query": "custom_overrides=%7B%22require_sufficient_history%22%3Afalse%2C%22require_independent_mitigation%22%3Afalse%2C%22require_score_consistency%22%3Afalse%2C%22require_no_active_rules%22%3Afalse%2C%22require_original_false_positive_category%22%3Afalse%2C%22require_behavioral_stability%22%3Afalse%2C%22require_escalation_for_high_priority_hitl%22%3Afalse%2C%22model_score_ceiling%22%3A0.2%2C%22rule_score_ceiling%22%3A0.2%2C%22score_disagreement_delta%22%3A0.3%2C%22minimum_history_observations%22%3A20%2C%22minimum_evidence_count%22%3A1%7D"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/blockers",
+      "status": 200,
+      "query": "scope=FULL_POPULATION"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/distribution",
+      "status": 200,
+      "query": "scope=FULL_POPULATION"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=0&order_by=case_ref&priority=Alta&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/distribution",
+      "status": 200,
+      "query": "scope=FILTERED_POPULATION&priority=Alta&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/blockers",
+      "status": 200,
+      "query": "scope=FILTERED_POPULATION&priority=Alta&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/blockers",
+      "status": 200,
+      "query": "scope=FILTERED_POPULATION&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/distribution",
+      "status": 200,
+      "query": "scope=FILTERED_POPULATION&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=0&order_by=case_ref&action=ABSTAIN&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/distribution",
+      "status": 200,
+      "query": "scope=FILTERED_POPULATION&action=ABSTAIN&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/blockers",
+      "status": 200,
+      "query": "scope=FILTERED_POPULATION&action=ABSTAIN&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/distribution",
+      "status": 200,
+      "query": "scope=FULL_POPULATION"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/blockers",
+      "status": 200,
+      "query": "scope=FULL_POPULATION"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=0&order_by=case_ref&action=ABSTAIN&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/compare",
+      "status": 200,
+      "query": "group_a=CASE-0001&group_b=CASE-0002"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/recommendations/CASE-0001",
+      "status": 200,
+      "query": ""
+    },
+    {
+      "path": "/resolution/runs",
+      "status": 200,
+      "query": "limit=20&offset=0&operational_run_id=5584a7720b46"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=0&order_by=case_ref"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=10&order_by=case_ref"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=20&order_by=case_ref"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/compare",
+      "status": 200,
+      "query": "group_a=CASE-0001&group_b=CASE-0002&group_b=CASE-0003&group_b=CASE-0004&group_b=CASE-0005&group_b=CASE-0006&group_b=CASE-0007&group_b=CASE-0008&group_b=CASE-0009&group_b=CASE-0010&group_b=CASE-0011&group_b=CASE-0012&group_b=CASE-0013&group_b=CASE-0014&group_b=CASE-0015&group_b=CASE-0016&group_b=CASE-0017&group_b=CASE-0018&group_b=CASE-0019&group_b=CASE-0020&group_b=CASE-0021&group_b=CASE-0022&group_b=CASE-0023&group_b=CASE-0024&group_b=CASE-0025&group_b=CASE-0026&group_b=CASE-0027"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=0&order_by=case_ref&action=ABSTAIN&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=0&order_by=case_ref&action=PRIORITY_ESCALATION&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/distribution",
+      "status": 200,
+      "query": "scope=FULL_POPULATION"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/blockers",
+      "status": 200,
+      "query": "scope=FULL_POPULATION"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=0&order_by=case_ref&action=PRIORITY_ESCALATION&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/compare",
+      "status": 200,
+      "query": "group_a=CASE-0014&group_a=CASE-0017&group_a=CASE-0018&group_a=CASE-0019&group_a=CASE-0020&group_a=CASE-0023&group_a=CASE-0024&group_a=CASE-0026&group_a=CASE-0027&group_b=CASE-0001"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/policy-comparison",
+      "status": 200,
+      "query": "custom_overrides=%7B%22require_sufficient_history%22%3Afalse%2C%22require_independent_mitigation%22%3Afalse%2C%22require_score_consistency%22%3Afalse%2C%22require_no_active_rules%22%3Afalse%2C%22require_original_false_positive_category%22%3Afalse%2C%22require_behavioral_stability%22%3Afalse%2C%22require_escalation_for_high_priority_hitl%22%3Afalse%2C%22model_score_ceiling%22%3A0.2%2C%22rule_score_ceiling%22%3A0.2%2C%22score_disagreement_delta%22%3A0.3%2C%22minimum_history_observations%22%3A20%2C%22minimum_evidence_count%22%3A1%7D"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/policy-comparison",
+      "status": 200,
+      "query": "custom_overrides=%7B%22require_sufficient_history%22%3Atrue%2C%22require_independent_mitigation%22%3Afalse%2C%22require_score_consistency%22%3Afalse%2C%22require_no_active_rules%22%3Afalse%2C%22require_original_false_positive_category%22%3Afalse%2C%22require_behavioral_stability%22%3Afalse%2C%22require_escalation_for_high_priority_hitl%22%3Afalse%2C%22model_score_ceiling%22%3A0.2%2C%22rule_score_ceiling%22%3A0.2%2C%22score_disagreement_delta%22%3A0.3%2C%22minimum_history_observations%22%3A20%2C%22minimum_evidence_count%22%3A1%7D"
+    },
+    {
+      "path": "/resolution/runs/87200f639c2d4909a5cf52e51e73809b/analytics/candidates",
+      "status": 200,
+      "query": "limit=10&offset=0&order_by=case_ref&action=ABSTAIN&score_type=model_score"
+    },
+    {
+      "path": "/resolution/runs",
+      "status": 200,
+      "query": "limit=20&offset=0&operational_run_id=5584a7720b46"
+    }
+  ]
+}

@@ -276,6 +276,7 @@ def analyze_windows(events: Iterable[FraudDnaEvent], manifest: FraudDnaSourceMan
                                                       reason="source_coverage_insufficient"))
             continue
         try:
+            window_started = time.monotonic()
             snapshot = build_snapshot(unique, manifest, as_of, days, seed=seed, max_nodes=max_nodes,
                                       max_edges=max_edges, max_runtime_seconds=remaining,
                                       max_response_bytes=max_response_bytes)
@@ -284,15 +285,86 @@ def analyze_windows(events: Iterable[FraudDnaEvent], manifest: FraudDnaSourceMan
                                                       reason=str(exc)[:256]))
             continue
         windows.append(NetworkWindowAvailability(window_days=days, status="AVAILABLE", snapshot=snapshot,
-                                                  evidence=snapshot.evidence))
+            snapshot_id=snapshot.snapshot_id, snapshot_event_count=snapshot.event_count,
+            snapshot_node_count=len(snapshot.nodes), snapshot_edge_count=len(snapshot.edges),
+            snapshot_payload_bytes=len(snapshot.model_dump_json().encode("utf-8")),
+            build_elapsed_ms=round((time.monotonic() - window_started) * 1000, 3),
+            evidence=snapshot.evidence))
     available = any(window.status == "AVAILABLE" for window in windows)
     result = NetworkAvailability(status="AVAILABLE" if available else "SOURCE_UNAVAILABLE",
                                  reason=None if available else "no_eligible_windows",
                                  events_seen=len(unique), customers_seen=len({e.entity_id for e in unique}),
+                                 source_complete=manifest.event_stream_complete,
+                                 requested_window_count=len(WINDOWS_DAYS),
+                                 available_window_count=sum(w.status == "AVAILABLE" for w in windows),
+                                 elapsed_ms=round((time.monotonic() - started) * 1000, 3),
                                  windows=windows)
     if len(result.model_dump_json().encode("utf-8")) > max_response_bytes:
         return _empty("SOURCE_UNAVAILABLE", "response_size_limit_exceeded", len(unique),
                       len({e.entity_id for e in unique}))
+    return result
+
+
+def analyze_and_persist_windows(events: Iterable[FraudDnaEvent], manifest: FraudDnaSourceManifest,
+                                as_of: datetime, engine, *, enabled: bool = False, seed: int = 42,
+                                max_nodes: int = 1000, max_edges: int = 3000,
+                                max_runtime_seconds: float = 2.0,
+                                max_response_bytes: int = 1_048_576) -> NetworkAvailability:
+    """Persist each complete eligible graph and return only compact, verifiable references.
+
+    The global response cap applies to the compact availability response. Full graph snapshots
+    remain immutable in the snapshot store and retain the same per-snapshot caps.
+    """
+    if not enabled:
+        return _empty("DISABLED", "feature_flag_off")
+    if nx is None:
+        return _empty("SOURCE_UNAVAILABLE", "networkx_dependency_unavailable")
+    started = time.monotonic()
+    event_rows = list(events)
+    unique, gate_or_reasons = source_quality(event_rows, manifest)
+    if unique is None:
+        return _empty("SOURCE_UNAVAILABLE", ";".join(gate_or_reasons), len(event_rows))
+    windows: list[NetworkWindowAvailability] = []
+    from fraudguard.fraud_network_store import persist_snapshot
+    for days in WINDOWS_DAYS:
+        remaining = max_runtime_seconds - (time.monotonic() - started)
+        if remaining <= 0:
+            windows.append(NetworkWindowAvailability(window_days=days, status="SOURCE_UNAVAILABLE",
+                reason="runtime_budget_exceeded"))
+            continue
+        if not _window_eligible(manifest, as_of, days):
+            windows.append(NetworkWindowAvailability(window_days=days, status="SOURCE_UNAVAILABLE",
+                reason="source_coverage_insufficient"))
+            continue
+        try:
+            window_started = time.monotonic()
+            snapshot = build_snapshot(unique, manifest, as_of, days, seed=seed, max_nodes=max_nodes,
+                max_edges=max_edges, max_runtime_seconds=remaining,
+                max_response_bytes=max_response_bytes)
+            persist_snapshot(engine, snapshot)
+        except (ValueError, NetworkLimitExceeded) as exc:
+            windows.append(NetworkWindowAvailability(window_days=days, status="SOURCE_UNAVAILABLE",
+                reason=str(exc)[:256]))
+            continue
+        except Exception:
+            windows.append(NetworkWindowAvailability(window_days=days, status="SOURCE_UNAVAILABLE",
+                reason="snapshot_persistence_unavailable"))
+            continue
+        payload_bytes = len(snapshot.model_dump_json().encode("utf-8"))
+        windows.append(NetworkWindowAvailability(window_days=days, status="AVAILABLE",
+            snapshot_id=snapshot.snapshot_id, snapshot_event_count=snapshot.event_count,
+            snapshot_node_count=len(snapshot.nodes), snapshot_edge_count=len(snapshot.edges),
+            snapshot_payload_bytes=payload_bytes,
+            build_elapsed_ms=round((time.monotonic() - window_started) * 1000, 3)))
+    available_count = sum(window.status == "AVAILABLE" for window in windows)
+    result = NetworkAvailability(status="AVAILABLE" if available_count else "SOURCE_UNAVAILABLE",
+        reason=None if available_count else "no_eligible_windows", events_seen=len(unique),
+        customers_seen=len({event.entity_id for event in unique}), source_complete=manifest.event_stream_complete,
+        requested_window_count=len(WINDOWS_DAYS), available_window_count=available_count,
+        elapsed_ms=round((time.monotonic() - started) * 1000, 3), windows=windows)
+    if len(result.model_dump_json().encode("utf-8")) > max_response_bytes:
+        return _empty("SOURCE_UNAVAILABLE", "compact_response_size_limit_exceeded", len(unique),
+            len({event.entity_id for event in unique}))
     return result
 
 
