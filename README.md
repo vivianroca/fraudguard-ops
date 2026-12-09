@@ -6,12 +6,13 @@
 
 FraudGuard Ops procesa cortes de alertas, organiza casos para analistas y permite investigar patrones usando evidencia del mismo Operational Run. Las reglas y métricas permanecen deterministas. Un LLM puede apoyar tareas delimitadas cuando se habilita y autoriza expresamente; no sustituye el control de alcance, las validaciones ni la revisión humana.
 
-Desarrollado como proyecto académico de **Product Development, Universidad Galileo, 2026**. El historial Git conserva las atribuciones originales de cada commit. La autorización de publicación del equipo no otorga una licencia abierta al código; consulta [PUBLICATION_PERMISSION.md](docs/PUBLICATION_PERMISSION.md).
+Desarrollado en la **Maestría en Ciencia de Datos de Universidad Galileo**, para el curso **Data Science at Work**, como proyecto de Product Development (2026). El historial Git conserva las atribuciones originales de cada commit. La autorización de publicación del equipo no otorga una licencia abierta al código; consulta [PUBLICATION_PERMISSION.md](docs/PUBLICATION_PERMISSION.md).
 
 ## Índice
 
 - [Evolución y arquitectura](#evolución-y-arquitectura)
 - [Espacios de trabajo](#espacios-de-trabajo)
+- [Estado de las funcionalidades](#estado-de-las-funcionalidades)
 - [Ejecución determinista y generativa](#ejecución-determinista-y-generativa)
 - [Datos](#datos)
 - [Seguridad y gobernanza](#seguridad-y-gobernanza)
@@ -100,6 +101,17 @@ El frontend React reúne estos espacios:
 
 Investigator exporta los turnos disponibles en la sesión actual como HTML autónomo. El archivo puede abrirse offline; no reconstruye conversaciones que no estén disponibles o persistidas.
 
+## Estado de las funcionalidades
+
+| Estado | Componentes | Alcance comprobado |
+|---|---|---|
+| **Operativo** | Pipeline original de Ingesta, Auditor, Clasificador y Sintetizador; API, PostgreSQL y orquestación Airflow. | La ruta determinista procesa datos y reglas disponibles. Los DAGs nuevos nacen pausados. |
+| **Experimental, con guardrails** | Fraud Investigator, Fraud Resolution, Human Review, Fraud DNA, Fraud Network, Fraud Memory y capacidades generativas. | Investigator es de solo lectura. Resolution opera en Shadow Mode; Human Review registra feedback experimental y no cambia Alert Management. DNA/Network/RAG no son dictámenes de fraude. |
+| **Gobernanza disponible** | AI Governance y Configuration. | Consultan telemetría persistida y aplican cambios administrativos versionados dentro de límites backend; desconocidos, reservas y costos confirmados mantienen estados separados. |
+| **Pendiente o limitado** | Artefacto HGB entrenado, proveedor LLM live, transcript histórico completo y validación en todas las arquitecturas. | El HGB no se redistribuye; la demo usa scores fixture. El modo generativo requiere credenciales propias y no se valida durante el Quick Start. La exportación incluye solo turnos disponibles. |
+
+El modo **determinista** funciona sin credenciales de proveedor y es el predeterminado en una instalación nueva. El modo **generativo** requiere que el administrador configure explícitamente OpenRouter y habilite `FRAUDGUARD_LLM`; iniciar sesión o abrir la aplicación no genera solicitudes.
+
 ## Ejecución determinista y generativa
 
 | Modo | Qué hace | Qué no implica |
@@ -150,12 +162,13 @@ Se diferencian cuatro conceptos: cobertura de casos, aceptación de una propuest
 
 ### Demo recomendada: frontend y modo determinista
 
-Requisitos: Git, Docker con Docker Compose v2 y Python 3.10+ para generar credenciales. El demo usa un proyecto y volúmenes propios `fraudguard-f16-demo`; sus puertos se publican en loopback.
+Requisitos: Git, Docker Engine/Desktop con Docker Compose v2 y Python 3 para crear credenciales locales. No se requiere Node.js en el host. El demo usa el proyecto y volúmenes `fraudguard-f16-demo`; sus puertos se publican en loopback. La primera instalación necesita conexión para descargar imágenes Docker y el modelo local de embeddings fijado por revisión; no necesita Kaggle ni una API key LLM. El mínimo de RAM y disco no se ha medido para esta RC; reserva espacio para imágenes, volúmenes y el modelo descargado.
 
 ```bash
 git clone https://github.com/vivianroca/fraudguard-ops.git
 cd fraudguard-ops
 git switch main
+python3 scripts/prepare_environment.py
 python3 scripts/prepare_f16_demo.py
 docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
   -f docker-compose.yaml -f docker-compose.f16-demo.yaml config --quiet
@@ -163,7 +176,7 @@ docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
   -f docker-compose.yaml -f docker-compose.f16-demo.yaml up -d --build
 ```
 
-La configuración generada deja `FRAUDGUARD_LLM=off` y la clave OpenRouter vacía. No requiere proveedor externo. Abre:
+El primer script crea el `.env` requerido por el Compose base; el segundo crea las credenciales aisladas de la demo en `.env.f16demo`. Ambos generan secretos locales aleatorios. La configuración del demo deja `FRAUDGUARD_LLM=off` y `OPENROUTER_API_KEY` vacía; el arranque determinista no requiere un proveedor LLM. Compose inicializa las bases aisladas, migraciones, fixtures e índice local de Fraud Memory. El artefacto HGB preentrenado no está incluido: los scores de esta demo son valores sintéticos precalculados. Abre:
 
 - Frontend: <http://127.0.0.1:5173>
 - FastAPI Docs: <http://127.0.0.1:18001/docs>
@@ -171,15 +184,38 @@ La configuración generada deja `FRAUDGUARD_LLM=off` y la clave OpenRouter vací
 - MLflow: <http://127.0.0.1:15002>
 - PostgreSQL demo: `127.0.0.1:15433`
 
-Inicia sesión con el token de analista o administrador de `.env.f16demo`; el script no imprime las credenciales. Para importar los tres Operational Runs unificados en una base demo nueva, ejecuta el paso de escritura idempotente:
+Airflow usa el usuario `admin`; su contraseña única se genera en `.env.f16demo`. Los DAGs nacen pausados. Comprueba los servicios después del arranque:
+
+```bash
+docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
+  -f docker-compose.yaml -f docker-compose.f16-demo.yaml ps
+curl --fail http://127.0.0.1:18001/health
+curl --fail http://127.0.0.1:18001/docs
+curl --fail http://127.0.0.1:5173/
+curl --fail http://127.0.0.1:15002/health
+curl --fail http://127.0.0.1:18080/api/v2/monitor/health
+docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
+  -f docker-compose.yaml -f docker-compose.f16-demo.yaml exec -T db \
+  pg_isready -U fraudguard -d fraudguard
+```
+
+Un HTTP 200 de `/health` confirma salud/configuración de la API, pero no disponibilidad del proveedor LLM.
+
+Inicia sesión con el token de analista o administrador de `.env.f16demo`; el script no imprime las credenciales. Para validar el dataset y, si quieres poblar una base demo nueva, importar los tres Operational Runs unificados, ejecuta:
 
 ```bash
 docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
   -f docker-compose.yaml -f docker-compose.f16-demo.yaml \
-  exec api python scripts/incorporate_unified_demo.py --apply
+  exec -T api python scripts/validate_unified_synthetic_dataset.py \
+  --dataset /datos/synthetic/unified_fraud_v1_2 --quality-only \
+  --quality-out /tmp/unified-fraud-v1-2-quality.json
+docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
+  -f docker-compose.yaml -f docker-compose.f16-demo.yaml \
+  exec -T api python scripts/incorporate_unified_demo.py \
+  --dataset /datos/synthetic/unified_fraud_v1_2 --apply
 ```
 
-La primera ejecución genera los runs desde el dataset versionado; las repeticiones reconocen cortes ya importados. El proceso no necesita LLM. Para instrucciones de reproducción de fixtures, acceso y parada segura, consulta [docs/frontend.md](docs/frontend.md). Detén solo el proyecto demo y no uses `down -v` si quieres conservar los datos.
+La importación procesa los cortes con los agentes deterministas; repeticiones reconocen cortes ya incorporados. No requiere LLM ni abre `evaluation_reserved/ground_truth.csv`. Para pausar contenedores usa `stop`; para eliminar contenedores y red conservando volúmenes, usa `down` sin `-v`. No uses `down -v` si quieres conservar datos. La guía detallada está en [docs/frontend.md](docs/frontend.md).
 
 ### Habilitar OpenRouter explícitamente (opcional)
 
@@ -196,7 +232,7 @@ Esto habilita capacidades según los flags, roles y límites configurados; **no 
 
 ### API base sin frontend
 
-El Compose base sirve para levantar API, PostgreSQL, Airflow y MLflow sin el overlay de demo. `scripts/prepare_environment.py` genera `.env` seguro con LLM apagado; luego usa `docker compose config --quiet` y `docker compose up -d --build`. Revisa puertos y perfiles en [docker-compose.yaml](docker-compose.yaml) y [`.env.example`](.env.example). Para la experiencia de los workspaces usa el Quick Start de F16 anterior.
+El Compose base es una alternativa para API, PostgreSQL, Airflow y MLflow sin frontend ni fixtures aislados. `scripts/prepare_environment.py` genera `.env` con secretos aleatorios y LLM apagado; valida con `docker compose --env-file .env config --quiet` y arranca con `docker compose --env-file .env up -d --build`. Sus puertos son API/Swagger `8001`, MLflow `5002`, Airflow `8080` y PostgreSQL `5433`. Para la experiencia académica completa, usa el Quick Start F16 anterior, que aísla los volúmenes del Compose base.
 
 ## Stack tecnológico
 
