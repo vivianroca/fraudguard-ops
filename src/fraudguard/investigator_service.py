@@ -21,7 +21,7 @@ from fraudguard.investigator import Investigator, OpenRouterToolPlanner, SENSITI
 from fraudguard.investigator_store import InvestigatorAuditStore, make_engine, schema_available
 from fraudguard.schemas import (InvestigationFinding, InvestigationRequest,
                                 InvestigationCompareRequest, InvestigationUnifiedRequest,
-                                InvestigationResponse,
+                                InvestigationResponse, INVESTIGATION_RESPONSE_MAX_CHARS,
                                 SharedEntitiesResult)
 from fraudguard.investigator_performance import (current as current_performance,
     measure as measure_performance, set_investigation_id)
@@ -633,6 +633,31 @@ def _network_context(engine, target_entity_id: str, as_of: str, target_alias: st
             "target_alias": target_alias, "allowed_aliases": sorted(allowed)}
 
 
+_RESPONSE_OMISSION_NOTICE = (
+    "[Se omitió el contenido restante por superar el límite de "
+    f"{INVESTIGATION_RESPONSE_MAX_CHARS:,} caracteres.]"
+)
+
+
+def _bounded_investigation_response(text: str) -> str:
+    """Keep final response text within its contract without cutting a sentence/claim."""
+    if len(text) <= INVESTIGATION_RESPONSE_MAX_CHARS:
+        return text
+
+    notice = f"\n\n{_RESPONSE_OMISSION_NOTICE}"
+    content_limit = INVESTIGATION_RESPONSE_MAX_CHARS - len(notice)
+    bounded_source = text[:content_limit]
+    boundaries = [match.start() for match in re.finditer(r"\n{2,}", bounded_source)]
+    boundaries.extend(match.end() for match in re.finditer(
+        r"[.!?](?:[\"'»”’)]*)(?=\s+[A-ZÁÉÍÓÚÜÑ¿¡])", bounded_source))
+    if not boundaries:
+        return notice.strip()
+    complete_text = bounded_source[:max(boundaries)].rstrip()
+    if not complete_text:
+        return notice.strip()
+    return complete_text + notice
+
+
 def render_investigation_result(result: dict, context: dict, catalog: dict,
                                 question: str = "") -> tuple[str, str, list[dict]]:
     """Render only locally verified facts from tool outputs and a source-specific evidence catalog."""
@@ -640,7 +665,8 @@ def render_investigation_result(result: dict, context: dict, catalog: dict,
         "La información disponible no permite responder con evidencia verificada.", [])
     conversational = {"CONVERSATIONAL", "OUT_OF_SCOPE", "UNAUTHORIZED_ACTION", "CLARIFICATION"}
     if result.get("status") in conversational:
-        return result["status"], result.get("answer", "No puedo responder esa solicitud."), []
+        return result["status"], _bounded_investigation_response(
+            result.get("answer", "No puedo responder esa solicitud.")), []
     tool_outputs = result.get("consulted_tools", [])
     investigation_id = result.get("investigation_id")
     finding_cache: dict[str, dict | None] = {}
@@ -805,7 +831,7 @@ def render_investigation_result(result: dict, context: dict, catalog: dict,
                                       f"{missing_labels}.")
                     result["validated_claims"] = []
                     result["rendered_response_mode"] = "DETERMINISTIC_VERIFIED"
-                    return status, narrative[:1200], cooccurrence[2]
+                    return status, _bounded_investigation_response(narrative), cooccurrence[2]
             if missing:
                 missing_labels = ", ".join(_investigator_topic_label(topic) for topic in sorted(missing))
                 narrative += ("\n\nNo encontré evidencia suficiente para responder sobre: "
@@ -831,9 +857,9 @@ def render_investigation_result(result: dict, context: dict, catalog: dict,
                     if missing_labels else " No pude respaldar por completo todos los aspectos solicitados.")
                 result["validated_claims"] = []
                 result["rendered_response_mode"] = "DETERMINISTIC_VERIFIED"
-                return "PARTIAL", response[:1200], comparison[2]
+                return "PARTIAL", _bounded_investigation_response(response), comparison[2]
             result["rendered_response_mode"] = "GENERATED_VERIFIED"
-            return status, narrative[:1200], findings
+            return status, _bounded_investigation_response(narrative), findings
         # A failed/unavailable synthesis may fall back only to a matching, structured focus.
         local = _render_deterministic_focus(topics, tool_outputs, catalog, context, set(selected),
                                             investigation_id=investigation_id)
@@ -1010,7 +1036,7 @@ def _render_deterministic_analytics(topics: set[str], by_tool: dict, catalog: di
             continue
         finding = _finding_from_catalog(ref, catalog, investigation_id)
         if finding is not None:
-            return "ANSWERED", text[:1200], [finding]
+            return "ANSWERED", _bounded_investigation_response(text), [finding]
     return None
 
 
@@ -1112,7 +1138,8 @@ def _render_deterministic_focus(topics: set[str], tool_outputs: list[dict],
             prefix = "Evidencia consultada" if complete_scope else "Evidencia parcial consultada"
             response = f"{prefix} para {len(row_aliases)} de {len(authorized_aliases)} casos seleccionados: " \
                 + " ".join(summaries)
-            return ("ANSWERED" if complete_scope else "PARTIAL"), response[:1200], findings
+            return ("ANSWERED" if complete_scope else "PARTIAL"), \
+                _bounded_investigation_response(response), findings
         data = by_tool.get("get_case_evidence", {})
         refs = data.get("evidence_refs", [])
         if data.get("status") == "AVAILABLE" and refs and set(refs) <= set(catalog):
@@ -1152,7 +1179,7 @@ def _render_deterministic_focus(topics: set[str], tool_outputs: list[dict],
                 if key not in {"status", "evidence_refs", "reason"} and value is not None}
             response = ("Perfil conductual disponible: " if tool_name == "get_behavior_profile"
                         else "Cambios conductuales observados: ") + json.dumps(values, ensure_ascii=False, sort_keys=True)
-            return "ANSWERED", response[:1200], findings
+            return "ANSWERED", _bounded_investigation_response(response), findings
     if "POLICY_DOCUMENTATION" in topics:
         refs = by_tool.get("search_fraud_memory", {}).get("evidence_refs", [])
         if refs and set(refs) <= selected_refs and set(refs) <= set(catalog):
@@ -1223,7 +1250,7 @@ def _render_deterministic_focus(topics: set[str], tool_outputs: list[dict],
             findings = [_finding_from_catalog(ref, catalog, investigation_id) for ref in expected_refs]
             if any(item is None for item in findings): return None
             findings[0]["facts"].update(facts)
-            return "ANSWERED", response[:1200], findings
+            return "ANSWERED", _bounded_investigation_response(response), findings
     if "NETWORK_RELATIONSHIPS" in topics:
         data = by_tool.get("get_shared_entities", {})
         try:
@@ -1600,6 +1627,7 @@ async def _investigate_case_with_configuration(req: InvestigationRequest | Inves
             with measure_performance("evidence_render_and_validation"):
                 rendered_status, response_text, findings = render_investigation_result(
                     result, context, catalog, question=req.question)
+                response_text = _bounded_investigation_response(response_text)
             if rendered_status not in {"ANSWERED", "PARTIAL"} and result.get("fallback_cause") == "none":
                 result["fallback_cause"] = "evidence_insufficient"
             observabilidad.salidas(evidence_span, status=rendered_status,

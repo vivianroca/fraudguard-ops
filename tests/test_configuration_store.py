@@ -88,21 +88,21 @@ def test_resolution_output_token_ceiling_and_numeric_metadata_are_explicit():
         resolution = next(item for item in controls_catalog(active["payload"])
             if item["parameter_name"] == "resolution.max_output_tokens")
         assert resolution["minimum"] == 128
-        assert resolution["maximum"] == 10000
-        assert resolution["default_value"] == 4000
-        assert resolution["current_value"] == 4000
+        assert resolution["maximum"] == 16000
+        assert resolution["default_value"] == 16000
+        assert resolution["current_value"] == 16000
         constraints = numeric_constraints_catalog()
-        assert constraints["resolution.max_output_tokens"] == {"minimum": 128, "maximum": 10000}
-        accepted = merge_changes(active["payload"], {"resolution.max_output_tokens": 10000})
-        assert validate_payload(accepted)["resolution"]["max_output_tokens"] == 10000
-        invalid = merge_changes(active["payload"], {"resolution.max_output_tokens": 10001})
+        assert constraints["resolution.max_output_tokens"] == {"minimum": 128, "maximum": 16000}
+        accepted = merge_changes(active["payload"], {"resolution.max_output_tokens": 16000})
+        assert validate_payload(accepted)["resolution"]["max_output_tokens"] == 16000
+        invalid = merge_changes(active["payload"], {"resolution.max_output_tokens": 16001})
         try:
             validate_payload(invalid)
         except ValueError as exc:
             assert str(exc) == "configuration_value_out_of_range"
         else:
             raise AssertionError("Resolution accepted output_tokens above its hard maximum")
-        assert active_configuration(engine)["payload"]["resolution"]["max_output_tokens"] == 4000
+        assert active_configuration(engine)["payload"]["resolution"]["max_output_tokens"] == 16000
     finally:
         engine.dispose()
 
@@ -132,7 +132,8 @@ def test_new_runtime_snapshot_reaches_investigator_and_resolution_consumers():
 def test_resolution_selection_controls_are_independent_and_validated():
     payload = environment_defaults()
     assert payload["resolution"]["generative_selection_mode"] == "LIMITED"
-    assert payload["resolution"]["max_selected_cases"] == payload["resolution"]["max_cases_per_batch"]
+    assert payload["resolution"]["max_selected_cases"] == 30
+    assert payload["resolution"]["max_cases_per_batch"] == 6
     payload["resolution"].update({"generative_selection_mode": "ALL_ELIGIBLE",
         "max_selected_cases": 200, "max_cases_per_batch": 6})
     clean = validate_payload(payload)
@@ -218,7 +219,7 @@ def test_resolution_multibatch_admin_ceilings_and_rejections_are_consistent():
             assert validated["resolution"][path] == original["resolution"][path]
         assert validated["prices"] == original["prices"]
         assert original["resolution"]["max_cost_usd"] == 0.20
-        assert original["resolution"]["deadline_seconds"] == 180
+        assert original["resolution"]["deadline_seconds"] == 900
 
         applied = apply_changes(engine, expected_version_id=before["version_id"],
             changes=maximum_values, actor_ref="admin-test", reason="Test new Resolution ceilings")

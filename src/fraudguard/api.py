@@ -1182,8 +1182,8 @@ class ConfigurationRollbackRequest(BaseModel):
 
 class InvestigatorBudgetChangeRequest(BaseModel):
     model_config = {"extra": "forbid"}
-    expected_current_usd: float = Field(ge=0, le=2)
-    new_total_usd: float = Field(gt=0, le=2)
+    expected_current_usd: float = Field(ge=0, le=10)
+    new_total_usd: float = Field(gt=0, le=10)
     reason: str = Field(min_length=5, max_length=120)
 
 

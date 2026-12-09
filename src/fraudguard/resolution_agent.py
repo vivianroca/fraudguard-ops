@@ -60,9 +60,9 @@ _RUNTIME_PATHS = {
 def _rc(name: str):
     fallback = getattr(config, name, None)
     if name == "RESOLUTION_GENERATIVE_SELECTION_MODE":
-        fallback = "LIMITED"
+        fallback = config.RESOLUTION_GENERATIVE_SELECTION_MODE
     elif name == "RESOLUTION_MAX_SELECTED_CASES":
-        fallback = config.RESOLUTION_MAX_CASES_PER_LLM_BATCH
+        fallback = config.RESOLUTION_MAX_SELECTED_CASES
     return runtime_configuration.get(_RUNTIME_PATHS[name], fallback)
 
 log = logging.getLogger("fraudguard.resolution.agent")

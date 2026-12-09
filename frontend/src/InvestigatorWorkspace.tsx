@@ -152,7 +152,7 @@ export function InvestigatorWorkspace({ selectedRun, onRun, embedded = false, re
         if (reply?.role !== 'investigator' || !reply.answer) return []
         return [
           { role: 'user' as const, content: item.question, evidence_refs: [] },
-          { role: 'assistant' as const, content: reply.answer.response,
+          { role: 'assistant' as const, content: reply.answer.response.slice(0, 1200),
             evidence_refs: reply.answer.findings.map(finding => finding.evidence_ref) },
         ]
       }).slice(-10)

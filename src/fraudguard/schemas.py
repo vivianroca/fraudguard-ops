@@ -636,6 +636,9 @@ class InvestigatorSynthesisDraft(Strict):
                              pattern=r"^[a-z0-9_:-]+$")]] = Field(default_factory=list, max_length=10)
 
 
+INVESTIGATION_RESPONSE_MAX_CHARS = 6000
+
+
 class InvestigationRequest(Strict):
     run_id: str = Field(min_length=12, max_length=32, pattern=r"^[a-f0-9]{12,32}$")
     case_ref: str = Field(min_length=9, max_length=9, pattern=r"^CASE-\d{4}$")
@@ -769,7 +772,7 @@ class InvestigationResponse(Strict):
     response_mode: Literal["GENERATED_VERIFIED", "DETERMINISTIC_VERIFIED", "INSUFFICIENT",
                            "CONVERSATIONAL", "OUT_OF_SCOPE", "UNAUTHORIZED_ACTION", "CLARIFICATION"]
     intent: InvestigatorIntent = "ANALYSIS"
-    response: str = Field(min_length=1, max_length=1200)
+    response: str = Field(min_length=1, max_length=INVESTIGATION_RESPONSE_MAX_CHARS)
     tools_used: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=8)
     findings: list[InvestigationFinding] = Field(default_factory=list, max_length=20)
     claims: list[InvestigatorClaim] = Field(default_factory=list, max_length=12)
