@@ -275,6 +275,18 @@ export function ResolutionWorkspace({ onRun, onOpenOperationalCase, onRequestSig
   const performance = useQuery({ queryKey: ['resolution-analytics', resolutionRunId, 'performance'],
     queryFn: () => api<any>(`/resolution/runs/${resolutionRunId}/analytics/performance`), enabled: Boolean(resolutionRunId),
     refetchInterval: runInProgress ? 2500 : false })
+  const previousSelectedRunStatus = useRef<{ runId: string; status?: ResolutionRunOption['status'] }>({ runId: '' })
+  useEffect(() => {
+    const previous = previousSelectedRunStatus.current
+    const currentStatus = selectedRun?.status
+    if (previous.runId === resolutionRunId && ['CREATED', 'RUNNING'].includes(previous.status ?? '') &&
+      ['COMPLETED', 'PARTIAL', 'FAILED'].includes(currentStatus ?? '')) {
+      void qc.invalidateQueries({ queryKey: ['resolution-run-detail', resolutionRunId] })
+      void qc.invalidateQueries({ queryKey: ['resolution-analytics', resolutionRunId] })
+      void qc.invalidateQueries({ queryKey: ['resolution-candidates', resolutionRunId] })
+    }
+    previousSelectedRunStatus.current = { runId: resolutionRunId, status: currentStatus }
+  }, [resolutionRunId, selectedRun?.status, qc])
   const operationalDetail = useQuery({ queryKey: ['resolution-op-detail', operationalRun],
     queryFn: () => api<Detail>(`/alertas/${operationalRun}`), enabled: Boolean(operationalRun) })
   const categoryOptions = [...new Set((operationalDetail.data?.casos ?? []).map(row => row.categoria))]
@@ -563,7 +575,7 @@ export function ResolutionWorkspace({ onRun, onOpenOperationalCase, onRequestSig
     {operationalRunIds.length > 0 && resolutionRuns.error && <WorkspaceApiError error={resolutionRuns.error} featureEnabled={capabilities.data?.enabled} onRequestSignIn={onRequestSignIn} onRetry={() => resolutionRunQueries.forEach(query => void query.refetch())}/>}
     {selectedRun?.status === 'RUNNING' && <div className="resolution-progress"><span className="spinner"/><b>Resolution is running</b><span>{summary.data?.processed_cases ?? selectedRun.processed_cases} / {summary.data?.total_cases ?? selectedRun.eligible_cases} cases processed</span><small>Progress reflects persisted counters; no estimated percentages are shown.</small></div>}
     {detail.data?.status === 'PARTIAL' && <div className="resolution-partial-notice" role="status"><b>PARTIAL · {Number(detail.data.performance_metrics.planner_cases_not_fully_investigated ?? 0)} selected case(s) were not fully investigated.</b><ul>{partialReasons.map(reason=><li key={reason}>{reason}</li>)}</ul>{Number(detail.data.performance_metrics.intentionally_unselected_cases ?? 0) > 0 && <small>{Number(detail.data.performance_metrics.intentionally_unselected_cases)} eligible case(s) were intentionally outside the LIMITED selection; they are not counted as selected pending.</small>}</div>}
-    {detail.data?.performance_metrics?.total_batches !== undefined && <div className="resolution-progress resolution-batch-progress" aria-live="polite"><b>Generative batch progress</b><div className="resolution-batch-metrics">{[
+    {detail.data?.performance_metrics?.execution_mode === 'generative' && detail.data.performance_metrics?.total_batches !== undefined && <div className="resolution-progress resolution-batch-progress" aria-live="polite"><b>Generative batch progress</b><div className="resolution-batch-metrics">{[
       ['Total cases', detail.data.performance_metrics.total_cases], ['Eligible', detail.data.performance_metrics.eligible_cases],
       ['Selected', detail.data.performance_metrics.selected_cases], ['Processed', detail.data.performance_metrics.processed_selected_cases],
       ['Remaining', detail.data.performance_metrics.remaining_selected_cases],
