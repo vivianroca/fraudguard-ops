@@ -24,6 +24,7 @@ reportada, incluidos resultados fallidos, bloqueos y límites; no es una certifi
 | F10 | `diagnostico_f10.txt`, `llm_comparative_benchmark.json`, `llm_comparative_results.csv`, `llm_model_scorecard.csv` | Benchmark exploratorio de tres modelos, cinco escenarios de clasificación y dos de síntesis por candidato. Incluye score, métricas y resultados discordantes. |
 | F11/F11-B | `diagnostico_f11.txt`, `diagnostico_f11b.txt`, `end_to_end_acceptance.json`, `end_to_end_acceptance_v2.json`, `model_selection_decision.md`, `architecture_current.md` | Aceptación inicial bloqueada y aceptación posterior completada; arquitectura y decisión provisional de modelos. |
 | F12-A | `diagnostico_f12a.txt`, `fraud_dna_data_inventory.json`, `fraud_dna_design.md`, `fraud_dna_feature_catalog.csv` | Inventario, diseño y catálogo de Fraud DNA. F12-A es exploración/diseño, no implementación. |
+| F16 final | `f16_release_candidate_evidence.md` | Aceptación integrada, Resolution multibatch, memoria analítica, presupuesto, exportación HTML y correcciones UI. Distingue ejecución live de mocks y conserva limitaciones. |
 
 ## Interpretación
 

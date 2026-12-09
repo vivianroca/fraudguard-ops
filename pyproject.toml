@@ -5,6 +5,6 @@ description = "Triaje multiagente de alertas de fraude en producción: FastAPI +
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "tests"]
+pythonpath = [".", "src", "tests"]
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]

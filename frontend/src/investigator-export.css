@@ -1,0 +1,5 @@
+.export-html-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.export-html-button:disabled{opacity:.6;cursor:wait}
+.export-error{flex:none;padding:7px 11px;border-bottom:1px solid #754047;background:#321d28;color:#ffc3cb;font-size:11px;overflow-wrap:anywhere}
+.resolution-copilot .export-html-button{padding:5px 7px;font-size:9px}
+@media(max-width:700px){.export-html-button{font-size:0;padding:7px!important}.export-html-button svg{width:17px;height:17px}}

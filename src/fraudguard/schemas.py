@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator, model_validator
 
@@ -566,7 +566,21 @@ class NetworkWindowAvailability(Strict):
     status: Literal["AVAILABLE", "SOURCE_UNAVAILABLE"]
     reason: Optional[str] = Field(default=None, max_length=256)
     snapshot: Optional[GraphSnapshot] = None
+    snapshot_id: Optional[str] = Field(default=None, min_length=16, max_length=64)
+    snapshot_event_count: Optional[int] = Field(default=None, ge=0)
+    snapshot_node_count: Optional[int] = Field(default=None, ge=0)
+    snapshot_edge_count: Optional[int] = Field(default=None, ge=0)
+    snapshot_payload_bytes: Optional[int] = Field(default=None, ge=0)
+    build_elapsed_ms: Optional[FiniteFloat] = Field(default=None, ge=0)
     evidence: list[NetworkEvidence] = Field(default_factory=list, max_length=10000)
+
+    @model_validator(mode="after")
+    def snapshot_reference_is_consistent(self):
+        if self.status == "AVAILABLE" and self.snapshot is None and self.snapshot_id is None:
+            raise ValueError("available network window requires a snapshot or a persisted snapshot reference")
+        if self.snapshot is not None and self.snapshot_id not in {None, self.snapshot.snapshot_id}:
+            raise ValueError("network snapshot reference does not match embedded snapshot")
+        return self
 
 
 class NetworkAvailability(Strict):
@@ -574,10 +588,54 @@ class NetworkAvailability(Strict):
     reason: Optional[str] = Field(default=None, max_length=256)
     events_seen: int = Field(default=0, ge=0)
     customers_seen: int = Field(default=0, ge=0)
+    source_complete: Optional[bool] = None
+    requested_window_count: int = Field(default=4, ge=0, le=4)
+    available_window_count: int = Field(default=0, ge=0, le=4)
+    elapsed_ms: Optional[FiniteFloat] = Field(default=None, ge=0)
     windows: list[NetworkWindowAvailability] = Field(default_factory=list, max_length=4)
 
 
 # ---------- Investigator Copilot (respuesta local estructurada; sin identidad en el prompt) ----------
+InvestigatorIntent = Literal[
+    "CONVERSATIONAL", "INFORMATIONAL", "ANALYSIS", "COMPARISON", "RECOMMENDATION",
+    "FOLLOW_UP", "OUT_OF_SCOPE", "UNAUTHORIZED_ACTION", "CLARIFICATION", "INSUFFICIENT",
+]
+InvestigatorFocus = Literal[
+    "CONVERSATION", "RULE_FREQUENCY", "HITL_LOAD", "EXECUTION_SUMMARY", "PRIORITIZATION",
+    "PRIORITY_DISTRIBUTION", "CASE_EVIDENCE", "CASE_STATUS", "CASE_COMPARISON", "BEHAVIOR_PROFILE", "BEHAVIOR_CHANGE",
+    "NETWORK_RELATIONSHIPS", "POLICY_DOCUMENTATION", "RISK_PROBABILITY", "RULE_COOCCURRENCE",
+    "SCORE_DISTRIBUTION", "RISK_GROUP_PROFILE", "RISK_GROUP_COMPARISON",
+    "OUT_OF_SCOPE", "UNAUTHORIZED_ACTION", "OTHER",
+]
+
+
+class InvestigatorConversationMessage(Strict):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=1200)
+    evidence_refs: list[Annotated[str, Field(min_length=8, max_length=64,
+                         pattern=r"^[A-Z0-9-]+$")]] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def only_assistant_messages_cite_evidence(self):
+        if self.role == "user" and self.evidence_refs:
+            raise ValueError("user conversation messages cannot introduce evidence refs")
+        return self
+
+
+class InvestigatorClaim(Strict):
+    kind: Literal["FACT", "INFERENCE", "RECOMMENDATION"]
+    text: str = Field(min_length=1, max_length=420)
+    topics: list[InvestigatorFocus] = Field(min_length=1, max_length=5)
+    evidence_refs: list[Annotated[str, Field(min_length=8, max_length=64,
+                         pattern=r"^[A-Z0-9-]+$")]] = Field(min_length=1, max_length=10)
+
+
+class InvestigatorSynthesisDraft(Strict):
+    claims: list[InvestigatorClaim] = Field(min_length=1, max_length=12)
+    limitations: list[Annotated[str, Field(min_length=1, max_length=120,
+                             pattern=r"^[a-z0-9_:-]+$")]] = Field(default_factory=list, max_length=10)
+
+
 class InvestigationRequest(Strict):
     run_id: str = Field(min_length=12, max_length=32, pattern=r"^[a-f0-9]{12,32}$")
     case_ref: str = Field(min_length=9, max_length=9, pattern=r"^CASE-\d{4}$")
@@ -597,6 +655,21 @@ class InvestigationCompareRequest(Strict):
         return self
 
 
+class InvestigationResolutionGroups(Strict):
+    group_a: list[Annotated[str, Field(min_length=9, max_length=9,
+                                      pattern=r"^CASE-\d{4}$")]] = Field(min_length=1, max_length=20)
+    group_b: list[Annotated[str, Field(min_length=9, max_length=9,
+                                      pattern=r"^CASE-\d{4}$")]] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def groups_are_disjoint(self):
+        if len(set(self.group_a)) != len(self.group_a) or len(set(self.group_b)) != len(self.group_b):
+            raise ValueError("resolution_group_aliases_must_be_unique")
+        if set(self.group_a) & set(self.group_b):
+            raise ValueError("resolution_groups_must_be_disjoint")
+        return self
+
+
 class InvestigationUnifiedRequest(Strict):
     """Unified UI scope: one/many aliases, or a server-resolved complete run."""
     run_id: str = Field(min_length=12, max_length=32, pattern=r"^[a-f0-9]{12,32}$")
@@ -606,6 +679,14 @@ class InvestigationUnifiedRequest(Strict):
     exclude_case_refs: list[Annotated[str, Field(min_length=9, max_length=9,
                          pattern=r"^CASE-\d{4}$")]] = Field(default_factory=list, max_length=20)
     question: str = Field(min_length=3, max_length=3000)
+    conversation_id: Optional[str] = Field(default=None, min_length=32, max_length=32,
+                                           pattern=r"^[a-f0-9]{32}$")
+    continuity_token: Optional[str] = Field(default=None, min_length=40, max_length=1200)
+    # Optional experimental context; the server verifies owner and operational-run match.
+    resolution_run_id: Optional[str] = Field(default=None, min_length=32, max_length=32,
+                                             pattern=r"^[a-f0-9]{32}$")
+    resolution_groups: Optional["InvestigationResolutionGroups"] = None
+    conversation: list[InvestigatorConversationMessage] = Field(default_factory=list, max_length=10)
 
     @model_validator(mode="after")
     def validate_scope(self):
@@ -619,6 +700,17 @@ class InvestigationUnifiedRequest(Strict):
             raise ValueError("select one to twenty cases, or explicitly request the full run")
         if len(set(self.case_refs)) != len(self.case_refs):
             raise ValueError("case_refs debe contener aliases únicos")
+        if self.resolution_groups is not None:
+            if self.resolution_run_id is None or self.all_cases:
+                raise ValueError("resolution_groups_require_explicit_resolution_selection")
+            group_refs = set(self.resolution_groups.group_a) | set(self.resolution_groups.group_b)
+            if group_refs != set(self.case_refs):
+                raise ValueError("resolution_groups_must_match_selected_aliases")
+        if bool(self.conversation_id) != bool(self.continuity_token) or (
+                bool(self.conversation) != bool(self.continuity_token)):
+            raise ValueError("conversation context requires its signed continuity token")
+        if self.conversation and self.conversation[-1].role != "assistant":
+            raise ValueError("conversation context must end with an assistant turn")
         return self
 
 
@@ -631,7 +723,7 @@ class FraudMemorySearchRequest(Strict):
 
 class InvestigationFinding(Strict):
     evidence_ref: str = Field(min_length=8, max_length=64)
-    source: Literal["case", "fraud_dna", "fraud_network", "fraud_memory"]
+    source: Literal["case", "fraud_dna", "fraud_network", "fraud_memory", "investigator_analytics"]
     summary: str = Field(min_length=1, max_length=500)
     facts: dict[str, str | int | float | bool | None] = Field(default_factory=dict, max_length=20)
 
@@ -656,25 +748,44 @@ class InvestigationBudget(Strict):
     session_remaining_usd: Optional[FiniteFloat] = Field(default=None, ge=0)
 
 
+class ResolutionAdministrativeLimits(Strict):
+    """Typed per-run ceilings editable through the versioned administrator Configuration."""
+    max_logical_calls: int = Field(ge=2, le=200)
+    max_http_requests: int = Field(ge=2, le=200)
+    max_tool_calls: int = Field(ge=1, le=300)
+    max_iterations: int = Field(ge=1, le=200)
+    deadline_seconds: int = Field(ge=10, le=3600)
+    max_cost_usd: FiniteFloat = Field(ge=0.001, le=1.0)
+
+
 class InvestigationResponse(Strict):
     investigation_id: str = Field(min_length=32, max_length=32)
     case_ref: str = Field(min_length=8, max_length=32)
     mode: Literal["SINGLE_CASE", "COMPARE_CASES", "FULL_RUN"] = "SINGLE_CASE"
     case_refs: list[Annotated[str, Field(min_length=9, max_length=9,
                          pattern=r"^CASE-\d{4}$")]] = Field(default_factory=list, max_length=20)
-    status: Literal["ANSWERED", "PARTIAL", "INSUFFICIENT", "UNAVAILABLE", "BLOCKED", "ERROR"]
-    response_mode: Literal["GENERATED_VERIFIED", "DETERMINISTIC_VERIFIED", "INSUFFICIENT"]
+    status: Literal["ANSWERED", "PARTIAL", "INSUFFICIENT", "UNAVAILABLE", "BLOCKED", "ERROR",
+                    "CONVERSATIONAL", "OUT_OF_SCOPE", "UNAUTHORIZED_ACTION", "CLARIFICATION"]
+    response_mode: Literal["GENERATED_VERIFIED", "DETERMINISTIC_VERIFIED", "INSUFFICIENT",
+                           "CONVERSATIONAL", "OUT_OF_SCOPE", "UNAUTHORIZED_ACTION", "CLARIFICATION"]
+    intent: InvestigatorIntent = "ANALYSIS"
     response: str = Field(min_length=1, max_length=1200)
     tools_used: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=8)
     findings: list[InvestigationFinding] = Field(default_factory=list, max_length=20)
+    claims: list[InvestigatorClaim] = Field(default_factory=list, max_length=12)
     data_gaps: list[str] = Field(default_factory=list, max_length=20)
     limitations: list[str] = Field(default_factory=list, max_length=20)
     budget: InvestigationBudget
+    conversation_id: Optional[str] = Field(default=None, min_length=32, max_length=32,
+                                           pattern=r"^[a-f0-9]{32}$")
+    continuity_token: Optional[str] = Field(default=None, min_length=40, max_length=1200)
 
 
 class InvestigatorDraft(Strict):
     """Salida interna del modelo: únicamente selecciona refs y códigos locales."""
     status: Literal["ANSWERED", "INSUFFICIENT"]
+    intent: InvestigatorIntent
+    topics: list[InvestigatorFocus] = Field(min_length=1, max_length=5)
     evidence_refs: list[Annotated[str, Field(min_length=8, max_length=64,
                                               pattern=r"^[A-Z0-9-]+$")]] = Field(max_length=20)
     limitation_codes: list[Annotated[str, Field(min_length=1, max_length=80,
@@ -682,13 +793,418 @@ class InvestigatorDraft(Strict):
 
     @model_validator(mode="after")
     def consistent_status_and_evidence(self):
-        if self.status == "ANSWERED" and not self.evidence_refs:
+        no_evidence_intents = {"CONVERSATIONAL", "OUT_OF_SCOPE", "UNAUTHORIZED_ACTION", "CLARIFICATION"}
+        if self.status == "ANSWERED" and self.intent in no_evidence_intents and self.evidence_refs:
+            raise ValueError("non-investigative intents cannot select operational evidence")
+        if self.status == "ANSWERED" and self.intent not in no_evidence_intents and not self.evidence_refs:
             raise ValueError("ANSWERED requiere referencias verificables")
         if self.status == "INSUFFICIENT" and self.evidence_refs:
             raise ValueError("INSUFFICIENT no debe seleccionar evidencia")
+        if self.intent in no_evidence_intents and self.topics == ["OTHER"]:
+            raise ValueError("non-investigative intent must declare its topic")
         if len(set(self.evidence_refs)) != len(self.evidence_refs):
             raise ValueError("Las referencias no se pueden duplicar")
         return self
 
 
+# ---------- Fraud Resolution Agent (experimental; Shadow Mode is mandatory) ----------
+ResolutionAction = Literal["CLOSURE_CANDIDATE", "CONTINUE_INVESTIGATION", "PRIORITY_ESCALATION", "ABSTAIN"]
+ResolutionStatus = Literal["CREATED", "RUNNING", "COMPLETED", "PARTIAL", "FAILED"]
+ResolutionSource = Literal[
+    "operational_case", "operational_rules", "risk_model", "fraud_dna", "fraud_network",
+    "fraud_memory", "human_review", "data_availability", "independent_case_mitigation",
+]
+
+
+class ResolutionPolicyConditions(Strict):
+    require_sufficient_history: bool = True
+    require_positive_evidence: bool = True
+    require_independent_mitigation: bool = True
+    require_score_consistency: bool = True
+    require_no_active_rules: bool = True
+    require_original_false_positive_category: bool = False
+    require_behavioral_stability: bool = True
+    require_escalation_for_high_priority_hitl: bool = False
+
+
+class ResolutionPolicyThresholds(Strict):
+    model_score_ceiling: Annotated[float, Field(ge=0.0, le=0.30)] = 0.20
+    rule_score_ceiling: Annotated[float, Field(ge=0.0, le=0.30)] = 0.20
+    score_disagreement_delta: Annotated[float, Field(ge=0.05, le=0.45)] = 0.30
+    minimum_history_observations: Annotated[int, Field(ge=1, le=10000)] = 20
+    minimum_evidence_count: Annotated[int, Field(ge=1, le=12)] = 2
+    # Mandatory freshness gate; no policy profile may disable it.
+    behavioral_snapshot_max_age_days: Annotated[int, Field(ge=1, le=180)] = 30
+
+
+class ResolutionPolicySnapshot(Strict):
+    policy_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    policy_version: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_.-]*$")
+    profile: Literal["STRICT", "BALANCED", "FLEXIBLE", "CUSTOM"]
+    conditions: ResolutionPolicyConditions
+    thresholds: ResolutionPolicyThresholds
+    actor_ref: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_.:-]+$")
+    created_at: datetime
+    config_hash: Annotated[str, Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")]
+
+    @field_validator("created_at")
+    @classmethod
+    def policy_timestamp_is_utc(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None or value.utcoffset().total_seconds() != 0:
+            raise ValueError("policy snapshot timestamp must use UTC")
+        return value
+
+    @model_validator(mode="after")
+    def hash_matches_effective_configuration(self):
+        payload = {"policy_id": self.policy_id, "policy_version": self.policy_version,
+            "profile": self.profile, "conditions": self.conditions.model_dump(mode="json"),
+            "thresholds": self.thresholds.model_dump(mode="json")}
+        import hashlib, json
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False).encode("utf-8")).hexdigest()
+        if digest != self.config_hash:
+            raise ValueError("policy snapshot hash mismatch")
+        return self
+
+
+def _validate_resolution_text(value: str) -> str:
+    if re.search(r"(?i)[\w.+-]+@[\w.-]+\.[a-z]{2,}", value):
+        raise ValueError("resolution text cannot contain email addresses")
+    if re.search(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", value):
+        raise ValueError("resolution text cannot contain payment card numbers")
+    if re.search(r"(?i)\b[a-f0-9]{32,64}\b", value):
+        raise ValueError("resolution text cannot contain persistent identifiers")
+    return value
+
+
+class ResolutionEvidence(Strict):
+    evidence_ref: Annotated[str, Field(min_length=8, max_length=64,
+                                       pattern=r"^[A-Z0-9][A-Z0-9_-]+$")]
+    source: ResolutionSource
+    summary: str = Field(min_length=1, max_length=320)
+    operational_run_id: Annotated[str, Field(min_length=12, max_length=32,
+                                              pattern=r"^[a-f0-9]{12,32}$")]
+    case_ref: Annotated[str, Field(min_length=9, max_length=9, pattern=r"^CASE-\d{4}$")]
+    observed_at: Optional[datetime]
+    window: Optional[str] = Field(default=None, max_length=80)
+    metrics: dict[Annotated[str, Field(min_length=1, max_length=64,
+                                       pattern=r"^[a-z][a-z0-9_]*$")],
+                    str | int | FiniteFloat | bool | None] = Field(default_factory=dict, max_length=24)
+    limitations: list[Annotated[str, Field(min_length=1, max_length=100,
+                                           pattern=r"^[a-z0-9_:-]+$")]] = Field(default_factory=list, max_length=8)
+    provenance: str = Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9_:-]*$")
+    component_version: str = Field(min_length=1, max_length=64)
+
+    @field_validator("summary")
+    @classmethod
+    def summary_is_minimized(cls, value: str) -> str:
+        return _validate_resolution_text(value)
+
+    @field_validator("observed_at")
+    @classmethod
+    def evidence_timestamp_is_utc(cls, value: Optional[datetime]) -> Optional[datetime]:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None
+                                  or value.utcoffset().total_seconds() != 0):
+            raise ValueError("evidence timestamps must use UTC")
+        return value
+
+    @field_validator("metrics")
+    @classmethod
+    def evidence_metrics_are_minimized(cls, value):
+        for metric, item in value.items():
+            if isinstance(item, str):
+                _validate_resolution_text(item)
+        return value
+
+
+class ResolutionStatement(Strict):
+    text: str = Field(min_length=1, max_length=420)
+    evidence_refs: list[Annotated[str, Field(min_length=8, max_length=64,
+                                              pattern=r"^[A-Z0-9][A-Z0-9_-]+$")]] = Field(
+                                                  min_length=1, max_length=10)
+
+    @field_validator("text")
+    @classmethod
+    def statement_is_minimized(cls, value: str) -> str:
+        return _validate_resolution_text(value)
+
+
+class ResolutionRun(Strict):
+    resolution_run_id: Annotated[str, Field(min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$")]
+    operational_run_id: Annotated[str, Field(min_length=12, max_length=32, pattern=r"^[a-f0-9]{12,32}$")]
+    owner_ref: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_.:-]+$")
+    status: ResolutionStatus
+    started_at: datetime
+    finished_at: Optional[datetime] = None
+    eligible_cases: int = Field(ge=0, le=10000)
+    processed_cases: int = Field(ge=0, le=10000)
+    recommendation_count: int = Field(ge=0, le=10000)
+    abstention_count: int = Field(ge=0, le=10000)
+    error_count: int = Field(ge=0, le=10000)
+    component_version: str = Field(min_length=1, max_length=64)
+    policy_version: str = Field(min_length=1, max_length=64)
+    config_version: str = Field(min_length=1, max_length=64)
+    trace_id: Annotated[str, Field(min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$")]
+    source_fingerprint: Optional[Annotated[str, Field(min_length=64, max_length=64,
+                                                       pattern=r"^[a-f0-9]{64}$")]] = None
+    policy_snapshot: Optional[ResolutionPolicySnapshot] = None
+    configuration_snapshot: dict[str, Any] = Field(default_factory=dict, max_length=32)
+    performance_metrics: dict[Annotated[str, Field(min_length=1, max_length=64,
+                                                     pattern=r"^[a-z][a-z0-9_]*$")],
+                               FiniteFloat | Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+                                                         default_factory=dict, max_length=96)
+    shadow_mode: Literal[True] = True
+
+    @field_validator("started_at", "finished_at")
+    @classmethod
+    def resolution_timestamps_are_utc(cls, value: Optional[datetime]) -> Optional[datetime]:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None
+                                  or value.utcoffset().total_seconds() != 0):
+            raise ValueError("resolution timestamps must use UTC")
+        return value
+
+    @model_validator(mode="after")
+    def counts_and_lifecycle_are_consistent(self):
+        if self.policy_snapshot is not None and (
+                self.policy_snapshot.policy_version != self.policy_version
+                or self.policy_snapshot.actor_ref != self.owner_ref):
+            raise ValueError("policy snapshot version or actor must match Resolution Run")
+        if self.processed_cases + self.error_count > self.eligible_cases:
+            raise ValueError("processed_cases + error_count no puede exceder eligible_cases")
+        if self.recommendation_count > self.processed_cases or self.abstention_count > self.recommendation_count:
+            raise ValueError("conteos de recomendaciones incompatibles")
+        if self.status in {"CREATED", "RUNNING"} and self.finished_at is not None:
+            raise ValueError("una ejecución activa no puede tener finished_at")
+        if self.status in {"COMPLETED", "PARTIAL", "FAILED"} and self.finished_at is None:
+            raise ValueError("una ejecución terminal requiere finished_at")
+        if self.status == "COMPLETED" and (self.error_count or self.processed_cases != self.eligible_cases):
+            raise ValueError("COMPLETED requiere todos los casos procesados y ningún error")
+        return self
+
+
+class ResolutionRecommendation(Strict):
+    recommendation_id: Annotated[str, Field(min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$")]
+    resolution_run_id: Annotated[str, Field(min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$")]
+    operational_run_id: Annotated[str, Field(min_length=12, max_length=32, pattern=r"^[a-f0-9]{12,32}$")]
+    case_ref: Annotated[str, Field(min_length=9, max_length=9, pattern=r"^CASE-\d{4}$")]
+    operational_category: Categoria
+    action: ResolutionAction
+    # `action` remains the authoritative final experimental recommendation. The extra fields
+    # preserve the deterministic baseline and any separately validated model proposal.
+    deterministic_action: Optional[ResolutionAction] = None
+    deterministic_rationale: Optional[ResolutionStatement] = None
+    generative_proposed_action: Optional[ResolutionAction] = None
+    generative_rationale: list[ResolutionStatement] = Field(default_factory=list, max_length=8)
+    generative_evidence_refs: list[Annotated[str, Field(min_length=8, max_length=64,
+        pattern=r"^[A-Z0-9][A-Z0-9_-]+$")]] = Field(default_factory=list, max_length=24)
+    proposal_validation_status: Literal["NOT_PROPOSED", "ACCEPTED", "REJECTED", "UNAVAILABLE"] = "NOT_PROPOSED"
+    proposal_rejection_reasons: list[Annotated[str, Field(min_length=1, max_length=80,
+        pattern=r"^[a-z][a-z0-9_:-]*$")]] = Field(default_factory=list, max_length=12)
+    recommendation_origin: Literal["DETERMINISTIC_ONLY", "GENERATIVE_ENRICHED", "GENERATIVE_ACTION_CHANGED",
+        "GENERATIVE_REJECTED", "GENERATIVE_UNAVAILABLE"] = "DETERMINISTIC_ONLY"
+    human_review_still_required: Literal[True] = True
+    rationale: Optional[ResolutionStatement] = None
+    facts: list[ResolutionStatement] = Field(default_factory=list, max_length=12)
+    inferences: list[ResolutionStatement] = Field(default_factory=list, max_length=8)
+    favorable_evidence: list[ResolutionEvidence] = Field(default_factory=list, max_length=12)
+    contradictory_evidence: list[ResolutionEvidence] = Field(default_factory=list, max_length=12)
+    residual_risk_signals: list[ResolutionStatement] = Field(default_factory=list, max_length=8)
+    information_limitations: list[Annotated[str, Field(min_length=1, max_length=100,
+                                                         pattern=r"^[a-z0-9_:-]+$")]] = Field(
+                                                             default_factory=list, max_length=12)
+    available_sources: list[ResolutionSource] = Field(default_factory=list, max_length=8)
+    unavailable_sources: list[ResolutionSource] = Field(default_factory=list, max_length=8)
+    abstention_reason: Optional[Annotated[str, Field(min_length=1, max_length=100,
+                                                      pattern=r"^[a-z0-9_:-]+$")]] = None
+    component_version: str = Field(min_length=1, max_length=64)
+    policy_version: str = Field(min_length=1, max_length=64)
+    created_at: datetime
+    trace_id: Annotated[str, Field(min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$")]
+    shadow_mode: Literal[True] = True
+
+    @field_validator("created_at")
+    @classmethod
+    def recommendation_timestamp_is_utc(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None or value.utcoffset().total_seconds() != 0:
+            raise ValueError("created_at must use UTC")
+        return value
+
+    @model_validator(mode="after")
+    def validate_evidence_and_abstention(self):
+        all_evidence = [*self.favorable_evidence, *self.contradictory_evidence]
+        refs = [item.evidence_ref for item in all_evidence]
+        if len(refs) != len(set(refs)):
+            raise ValueError("Una referencia no puede aparecer como favorable y contradictoria ni duplicarse")
+        catalog = set(refs)
+        if self.deterministic_action is not None and self.deterministic_rationale is not None:
+            if not set(self.deterministic_rationale.evidence_refs) <= catalog:
+                raise ValueError("deterministic rationale cites unattached evidence")
+        if not set(self.generative_evidence_refs) <= catalog:
+            raise ValueError("generative rationale cites unattached evidence")
+        for statement in self.generative_rationale:
+            if not set(statement.evidence_refs) <= catalog:
+                raise ValueError("generative rationale cites unattached evidence")
+        cited = ([ref for row in [*self.facts, *self.inferences, *self.residual_risk_signals]
+                 for ref in row.evidence_refs]
+                 + (self.rationale.evidence_refs if self.rationale is not None else []))
+        if not set(cited) <= catalog:
+            raise ValueError("Las afirmaciones deben citar evidencia asociada a la recomendación")
+        if set(self.available_sources) & set(self.unavailable_sources):
+            raise ValueError("una fuente no puede estar disponible y no disponible simultáneamente")
+        if (self.action == "ABSTAIN") != (self.abstention_reason is not None):
+            raise ValueError("ABSTAIN requiere motivo; las demás acciones no lo aceptan")
+        if self.action == "ABSTAIN" and (self.facts or self.inferences or self.residual_risk_signals):
+            raise ValueError("ABSTAIN no presenta afirmaciones analíticas")
+        if self.action == "ABSTAIN" and self.rationale is not None:
+            raise ValueError("ABSTAIN utiliza abstention_reason en vez de una justificación de acción")
+        if self.proposal_validation_status == "ACCEPTED" and self.generative_proposed_action is None:
+            raise ValueError("accepted proposal requires a proposed action")
+        if self.proposal_validation_status == "REJECTED" and not self.proposal_rejection_reasons:
+            raise ValueError("rejected proposal requires rejection reasons")
+        if self.recommendation_origin == "GENERATIVE_ACTION_CHANGED" and (
+                self.generative_proposed_action is None
+                or self.generative_proposed_action != self.action
+                or self.deterministic_action == self.action):
+            raise ValueError("changed action origin requires a different accepted proposal")
+        if self.human_review_still_required is not True:
+            raise ValueError("Resolution recommendations never replace human decisions")
+        if self.action != "ABSTAIN" and (self.rationale is None or not self.favorable_evidence
+                                          or not (self.facts or self.inferences)):
+            raise ValueError("una recomendación requiere justificación y afirmaciones con evidencia")
+        return self
+
+
+class ResolutionRunSummary(Strict):
+    resolution_run_id: str
+    operational_run_id: str
+    status: ResolutionStatus
+    eligible_cases: int
+    processed_cases: int
+    recommendation_count: int
+    abstention_count: int
+    error_count: int
+    actions: dict[ResolutionAction, int]
+    started_at: datetime
+    finished_at: Optional[datetime] = None
+    shadow_mode: Literal[True] = True
+
+
+class ResolutionRunView(Strict):
+    """Public response for an authorized caller; omits the internal owner reference."""
+    resolution_run_id: str
+    operational_run_id: str
+    status: ResolutionStatus
+    started_at: datetime
+    finished_at: Optional[datetime] = None
+    eligible_cases: int
+    processed_cases: int
+    recommendation_count: int
+    abstention_count: int
+    error_count: int
+    component_version: str
+    policy_version: str
+    config_version: str
+    trace_id: str
+    performance_metrics: dict[str, FiniteFloat | Annotated[str, Field(min_length=1, max_length=128)]]
+    shadow_mode: Literal[True] = True
+
+
+class ResolutionRunListItem(Strict):
+    """Compact authorized selector item; detailed telemetry remains in the run detail endpoint."""
+    resolution_run_id: str
+    operational_run_id: str
+    status: ResolutionStatus
+    started_at: datetime
+    finished_at: Optional[datetime] = None
+    eligible_cases: int
+    processed_cases: int
+    recommendation_count: int
+    shadow_mode: Literal[True] = True
+
+
+class ResolutionRunListResponse(Strict):
+    items: list[ResolutionRunListItem] = Field(max_length=100)
+    limit: int = Field(ge=1, le=100)
+    offset: int = Field(ge=0)
+    total: int = Field(ge=0)
+
+
+class ResolutionRecommendationListResponse(Strict):
+    items: list[ResolutionRecommendation] = Field(max_length=100)
+    limit: int = Field(ge=1, le=100)
+    offset: int = Field(ge=0)
+    total: int = Field(ge=0)
+
+
+class ResolutionGroupCompareRequest(Strict):
+    group_a: list[Annotated[str, Field(min_length=9, max_length=9, pattern=r"^CASE-\d{4}$")]] = Field(min_length=1, max_length=200)
+    group_b: Optional[list[Annotated[str, Field(min_length=9, max_length=9, pattern=r"^CASE-\d{4}$")]]] = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def groups_are_disjoint(self):
+        if len(set(self.group_a)) != len(self.group_a) or (self.group_b and
+                len(set(self.group_b)) != len(self.group_b)):
+            raise ValueError("resolution_group_duplicates_invalid")
+        if self.group_b and set(self.group_a) & set(self.group_b):
+            raise ValueError("resolution_groups_overlap")
+        return self
+
+
+class ResolutionHumanReviewItem(Strict):
+    case_ref: Annotated[str, Field(min_length=9, max_length=9, pattern=r"^CASE-\d{4}$")]
+    decision: Literal["ACCEPT", "MODIFY", "REJECT"]
+    modified_action: Optional[ResolutionAction] = None
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_is_trimmed(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @model_validator(mode="after")
+    def decision_fields_are_consistent(self):
+        if self.decision == "MODIFY":
+            if self.modified_action is None:
+                raise ValueError("MODIFY requires a different action")
+        elif self.modified_action is not None:
+            raise ValueError("modified_action is only valid for MODIFY")
+        return self
+
+
+class ResolutionHumanReviewRequest(Strict):
+    request_id: Annotated[str, Field(min_length=36, max_length=36,
+                                     pattern=r"^[a-f0-9-]{36}$")]
+    items: list[ResolutionHumanReviewItem] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def selected_cases_are_unique(self):
+        refs = [item.case_ref for item in self.items]
+        if len(refs) != len(set(refs)):
+            raise ValueError("duplicate case_ref in review batch")
+        return self
+
+
+class ResolutionRunStartRequest(Strict):
+    operational_run_id: Annotated[str, Field(min_length=12, max_length=32,
+        pattern=r"^[a-f0-9]{12,32}$")]
+    policy_profile: Literal["STRICT", "BALANCED", "FLEXIBLE", "CUSTOM"] | None = None
+    execution_mode: Literal["deterministic", "generative"] = "deterministic"
+    shadow_mode: Literal[True]
+    policy_overrides: dict[str, bool | int | float] = Field(default_factory=dict, max_length=14)
+
+    @model_validator(mode="after")
+    def custom_policy_is_valid(self):
+        if self.policy_overrides and self.policy_profile != "CUSTOM":
+            raise ValueError("policy_overrides_require_custom_profile")
+        if self.policy_overrides:
+            from fraudguard.resolution_policy import build_policy_snapshot
+            build_policy_snapshot(actor_ref="request-validation", profile="CUSTOM",
+                                  overrides=self.policy_overrides)
+        return self
+
 AuditorOutput.model_rebuild()
+SintetizadorInput.model_rebuild()
+GraphSnapshot.model_rebuild()

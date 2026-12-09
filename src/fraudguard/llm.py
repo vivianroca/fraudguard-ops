@@ -16,7 +16,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as TiempoAgotado
-from typing import Callable, Optional, TypeVar
+from typing import Any, Callable, Optional, TypeVar
 
 from pydantic import BaseModel
 
@@ -24,6 +24,7 @@ from fraudguard import config
 from fraudguard.audit import AuditLog, now
 from fraudguard.transport import (HttpRequestBudget, RequestBudgetExceeded, active_invocation,
                                  install_hard_budget, invocation_scope, make_invocation)
+from fraudguard.investigator_performance import measure as measure_performance
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -97,11 +98,14 @@ def invocar_herramientas_openrouter(modelo: str, tools: list[dict], mensajes: li
 
 
 async def invocar_herramientas_openrouter_async(modelo: str, tools: list[dict],
-                                                mensajes: list[tuple[str, str]],
+                                                mensajes: list[Any],
                                                 budget: HttpRequestBudget, audit: object,
                                                 run_id: str, invocation_id: str,
                                                 max_tokens: int, *, async_transport=None):
-    """Async adapter path for MCP Investigator; cancellation propagates to HTTPX."""
+    """Async adapter accepts LangChain BaseMessages to preserve provider tool-call history.
+
+    Cancellation propagates to HTTPX, and transport-level privacy/budget checks remain active.
+    """
     from langchain_openrouter import ChatOpenRouter
 
     provider_preferences = {"require_parameters": True, "allow_fallbacks": False,
@@ -121,12 +125,13 @@ async def invocar_herramientas_openrouter_async(modelo: str, tools: list[dict],
     install_hard_budget(model_client.client, budget, async_transport=async_transport,
                         required_provider=provider_preferences,
                         required_max_bytes=config.INVESTIGATOR_MAX_INPUT_BYTES_UTF8)
-    bound = model_client.bind_tools(tools, tool_choice="auto", strict=True,
-                                    parallel_tool_calls=False).bind(provider=provider_preferences)
+    bound = model_client.bind_tools(tools, tool_choice="auto", strict=True).bind(
+        provider=provider_preferences)
     invocation = make_invocation(budget, audit, run_id, invocation_id, "investigator", modelo)
     with invocation_scope(invocation):
         # Bind provider preferences onto the tool-call Runnable so they remain in the actual HTTP body.
-        return await bound.ainvoke(mensajes)
+        with measure_performance("llm_sdk_invoke_body_read_and_parse"):
+            return await bound.ainvoke(mensajes)
 
 
 class LLMClient:

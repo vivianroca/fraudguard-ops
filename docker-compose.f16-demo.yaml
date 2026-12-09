@@ -18,12 +18,11 @@ services:
       FRAUDGUARD_DNA_MANIFEST_PATH: /f16-fixtures/dna/manifest.json
       FRAUDGUARD_DB_URL: postgresql+psycopg://${FRAUDGUARD_DB_USER:?set demo env}:${FRAUDGUARD_DB_PASSWORD:?set demo env}@db:5432/fraudguard
       FRAUDGUARD_CACHE_MODELO: /cache_modelo/modelo_campeon.joblib
-      FRAUDGUARD_API_TOKEN_ANALISTA: ${FRAUDGUARD_API_TOKEN_ANALISTA:?set demo env}
-      FRAUDGUARD_API_TOKEN_ADMIN: ${FRAUDGUARD_API_TOKEN_ADMIN:?set demo env}
       FRAUDGUARD_API_ANALISTA_ID: analista-demo
       FRAUDGUARD_API_ADMIN_ID: administrador-demo
       MLFLOW_TRACKING_URI: http://mlflow:5000
-      FRAUDGUARD_LLM: off
+      # Resolution is enabled only in this isolated demo; every run remains Shadow Mode.
+      FRAUDGUARD_RESOLUTION_ENABLED: "on"
       FRAUDGUARD_DNA_ENABLED: "on"
       FRAUDGUARD_NETWORK_ENABLED: "on"
       FRAUDGUARD_INVESTIGATOR_ENABLED: "on"
@@ -68,7 +67,7 @@ services:
       retries: 20
     restart: unless-stopped
   rag-init:
-    image: fraudguard-ops/api:1.0.0
+    image: fraudguard-f16-demo/api:1.0.0
     env_file: [.env.f16demo]
     environment:
       FRAUDGUARD_RAG_DATABASE_URL: postgresql+psycopg://${FRAUDGUARD_DB_USER:?set demo env}:${FRAUDGUARD_DB_PASSWORD:?set demo env}@rag-db:5432/fraudmemory
@@ -79,7 +78,7 @@ services:
       rag-db: {condition: service_healthy}
     restart: "no"
   demo-fixtures:
-    image: fraudguard-ops/api:1.0.0
+    image: fraudguard-f16-demo/api:1.0.0
     user: "0:0"
     env_file: [.env.f16demo]
     environment:
@@ -92,6 +91,7 @@ services:
   airflow-init:
     env_file: [.env.f16demo]
   bootstrap:
+    image: fraudguard-f16-demo/api:1.0.0
     env_file: [.env.f16demo]
   airflow-apiserver:
     env_file: [.env.f16demo]
@@ -103,7 +103,11 @@ services:
   airflow-db:
     env_file: [.env.f16demo]
   frontend:
-    build: {context: ./frontend, dockerfile: Dockerfile}
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_DOCS_URL: ${FRAUDGUARD_API_DOCS_URL:-http://127.0.0.1:18001/docs}
     ports: ["127.0.0.1:5173:80"]
     depends_on:
       api: {condition: service_healthy}

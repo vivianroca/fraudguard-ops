@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -185,6 +186,75 @@ if (RAG_STRATEGY not in {"lexical", "hybrid"}
         or RAG_MIN_LEXICAL_SCORE < 0 or RAG_MIN_LEXICAL_SCORE > 1
         or RAG_MAX_RESPONSE_BYTES < 1024):
     raise ValueError("Límites FRAUDGUARD_RAG_* inválidos")
+
+# Fraud Resolution is a separate experimental workload. Shadow Mode is intentionally not
+# configurable: there is no supported switch to make recommendations operational in this phase.
+RESOLUTION_ENABLED = os.getenv("FRAUDGUARD_RESOLUTION_ENABLED", "off").strip().lower() in {
+    "1", "true", "on", "yes"}
+RESOLUTION_SHADOW_MODE = True
+RESOLUTION_MAX_CASES_PER_RUN = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_CASES_PER_RUN", "200"))
+RESOLUTION_MAX_EVIDENCE_PER_RECOMMENDATION = int(
+    os.getenv("FRAUDGUARD_RESOLUTION_MAX_EVIDENCE_PER_RECOMMENDATION", "24"))
+RESOLUTION_MAX_INPUT_BYTES_UTF8 = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_INPUT_BYTES_UTF8", "131072"))
+RESOLUTION_MAX_RESULT_BYTES = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_RESULT_BYTES", "8192"))
+# Experimental autonomous Resolution limits. Shadow Mode and all authorization, evidence,
+# transport and policy gates remain mandatory. The separate cumulative ledger is enforced by
+# the controlled experimental runner; these are ceilings for a single Resolution Run.
+RESOLUTION_EXPERIMENT_CUMULATIVE_BUDGET_USD = float(os.getenv(
+    "FRAUDGUARD_RESOLUTION_EXPERIMENT_CUMULATIVE_BUDGET_USD", "1.00"))
+RESOLUTION_MAX_LOGICAL_CALLS = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_LOGICAL_CALLS", "20"))
+RESOLUTION_MAX_HTTP_REQUESTS = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_HTTP_REQUESTS", "20"))
+RESOLUTION_MAX_TOOL_CALLS = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_TOOL_CALLS", "40"))
+RESOLUTION_MAX_ITERATIONS = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_ITERATIONS", "15"))
+RESOLUTION_MAX_CONCURRENCY = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_CONCURRENCY", "1"))
+RESOLUTION_MAX_OUTPUT_TOKENS = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_OUTPUT_TOKENS", "4000"))
+RESOLUTION_MAX_COST_USD = float(os.getenv("FRAUDGUARD_RESOLUTION_MAX_COST_USD", "0.20"))
+RESOLUTION_DEADLINE_SECONDS = float(os.getenv("FRAUDGUARD_RESOLUTION_DEADLINE_SECONDS", "180"))
+RESOLUTION_FINAL_SYNTHESIS_RESERVE_SECONDS = float(os.getenv(
+    "FRAUDGUARD_RESOLUTION_FINAL_SYNTHESIS_RESERVE_SECONDS", "30"))
+RESOLUTION_MAX_MCP_CONTEXT_BYTES = int(os.getenv(
+    "FRAUDGUARD_RESOLUTION_MAX_MCP_CONTEXT_BYTES", "65536"))
+RESOLUTION_HTTP_429_RETRIES = int(os.getenv("FRAUDGUARD_RESOLUTION_HTTP_429_RETRIES", "2"))
+RESOLUTION_PARALLEL_TOOL_CALLS = os.getenv(
+    "FRAUDGUARD_RESOLUTION_PARALLEL_TOOL_CALLS", "on").strip().lower() in {"1", "true", "yes", "on"}
+RESOLUTION_POLICY_VERSION = os.getenv("FRAUDGUARD_RESOLUTION_POLICY_VERSION",
+                                      "resolution-policy-v3.2-independent-assessment").strip()
+RESOLUTION_CONFIG_VERSION = os.getenv("FRAUDGUARD_RESOLUTION_CONFIG_VERSION", "resolution-config-v1").strip()
+RESOLUTION_DNA_MAX_AGE_DAYS = int(os.getenv("FRAUDGUARD_RESOLUTION_DNA_MAX_AGE_DAYS", "30"))
+if (not 1 <= RESOLUTION_MAX_CASES_PER_RUN <= 500
+        or not 1 <= RESOLUTION_MAX_EVIDENCE_PER_RECOMMENDATION <= 24
+        or not 1024 <= RESOLUTION_MAX_INPUT_BYTES_UTF8 <= 131072
+        or not 1024 <= RESOLUTION_MAX_RESULT_BYTES <= 8192
+        or not 1 <= RESOLUTION_MAX_LOGICAL_CALLS <= 200
+        or not 1 <= RESOLUTION_MAX_HTTP_REQUESTS <= 200
+        or not 1 <= RESOLUTION_MAX_TOOL_CALLS <= 300
+        or not 1 <= RESOLUTION_MAX_ITERATIONS <= 200
+        or RESOLUTION_MAX_CONCURRENCY != 1
+        or not 1 <= RESOLUTION_MAX_OUTPUT_TOKENS <= 10000
+        or not 0 < RESOLUTION_MAX_COST_USD <= 1.00
+        or not 0 < RESOLUTION_EXPERIMENT_CUMULATIVE_BUDGET_USD <= 1.00
+        or not 0 < RESOLUTION_DEADLINE_SECONDS <= 3600
+        or not 5 <= RESOLUTION_FINAL_SYNTHESIS_RESERVE_SECONDS < RESOLUTION_DEADLINE_SECONDS
+        or not 1024 <= RESOLUTION_MAX_MCP_CONTEXT_BYTES <= 65536
+        or not 0 <= RESOLUTION_HTTP_429_RETRIES <= 2
+        or not 1 <= RESOLUTION_DNA_MAX_AGE_DAYS <= 180
+        or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", RESOLUTION_POLICY_VERSION)
+        or not RESOLUTION_CONFIG_VERSION):
+    raise ValueError("Límites FRAUDGUARD_RESOLUTION_* fuera de los máximos de seguridad")
+
+# Deprecated compatibility setting. Generative Resolution is gated by admin authorization
+# and configured OpenRouter credentials; this flag no longer disables that mode.
+RESOLUTION_LLM_ENABLED = os.getenv("FRAUDGUARD_RESOLUTION_LLM_ENABLED", "off").strip().lower() in {
+    "1", "true", "yes", "on"}
+RESOLUTION_POLICY_PROFILE = os.getenv("FRAUDGUARD_RESOLUTION_POLICY_PROFILE", "BALANCED").strip().upper()
+if RESOLUTION_POLICY_PROFILE not in {"STRICT", "BALANCED", "FLEXIBLE", "CUSTOM"}:
+    raise ValueError("FRAUDGUARD_RESOLUTION_POLICY_PROFILE inválido")
+RESOLUTION_MODEL = os.getenv("FRAUDGUARD_RESOLUTION_MODEL",
+                             "deepseek/deepseek-v4.1-flash-1017").strip()
+RESOLUTION_MAX_CASES_PER_LLM_BATCH = int(os.getenv("FRAUDGUARD_RESOLUTION_MAX_CASES_PER_LLM_BATCH", "12"))
+if (not RESOLUTION_MODEL or not 1 <= RESOLUTION_MAX_CASES_PER_LLM_BATCH <= 12
+        or RESOLUTION_MAX_CASES_PER_LLM_BATCH * RESOLUTION_MAX_HTTP_REQUESTS > 2400):
+    raise ValueError("Límites/modelo FRAUDGUARD_RESOLUTION fuera de los máximos de seguridad")
 
 CORTES = ("09:00", "12:00", "16:00")
 

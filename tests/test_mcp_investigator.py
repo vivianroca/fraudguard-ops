@@ -44,7 +44,7 @@ def test_real_stdio_handshake_list_and_call(tmp_path):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 listed = await client.list_tools()
-                assert len(listed.tools) == 16
+                assert len(listed.tools) == len(__import__("fraudguard.mcp_server", fromlist=["TOOL_NAMES"]).TOOL_NAMES)
                 result = await client.call_tool("get_case", {"case_ref": "CASE-0001"})
                 assert result.structuredContent["category"] == "Requiere Seguimiento Menor"
                 denied = await client.call_tool("get_case", {"case_ref": "CASE-0002"})

@@ -4,20 +4,29 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
+import os
+import re
+import traceback
 import uuid
+from pydantic import ValidationError
 
 from sqlalchemy import select
 from sqlalchemy import MetaData, Table, inspect, desc
 
-from fraudguard import config
+from fraudguard import config, observabilidad, runtime_configuration
 from fraudguard.audit import AuditLog, casos, ejecuciones
 from fraudguard.auth import Principal
-from fraudguard.investigator import Investigator, OpenRouterToolPlanner, SENSITIVE
+from fraudguard.investigator import Investigator, OpenRouterToolPlanner, SENSITIVE, INTENT_VALUES
 from fraudguard.investigator_store import InvestigatorAuditStore, make_engine, schema_available
 from fraudguard.schemas import (InvestigationFinding, InvestigationRequest,
                                 InvestigationCompareRequest, InvestigationUnifiedRequest,
                                 InvestigationResponse,
                                 SharedEntitiesResult)
+from fraudguard.investigator_performance import (current as current_performance,
+    measure as measure_performance, set_investigation_id)
+from fraudguard.investigator_analytics import (ANALYTICAL_TOOL_NAMES, finding_catalog_entry,
+    verify_analytical_result)
 
 
 class InvestigatorServiceError(RuntimeError):
@@ -44,6 +53,118 @@ class InvestigatorBudgetExceeded(InvestigatorServiceError):
     status_code = 503
 
 
+class InvestigatorConversationContextInvalid(InvestigatorServiceError):
+    status_code = 409
+
+    def __init__(self, code: str = "conversation_context_invalid"):
+        self.code = code if code in {"conversation_context_invalid", "conversation_turn_limit_exceeded"} \
+            else "conversation_context_invalid"
+        super().__init__(self.code)
+
+    @property
+    def public_message(self) -> str:
+        if self.code == "conversation_turn_limit_exceeded":
+            return "La conversación alcanzó su límite de turnos; inicia una conversación nueva para continuar."
+        return "El contexto conversacional venció o ya no coincide con esta selección; inicia una conversación nueva."
+
+
+_delivery_log = logging.getLogger("fraudguard.investigator.delivery")
+_claim_log = logging.getLogger("fraudguard.investigator.claim_validation")
+_SAFE_ERROR_CODE = re.compile(r"^[a-zA-Z0-9_.:-]{1,120}$")
+_SAFE_VALIDATION_LOC_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+
+def _log_delivery_failure(stage: str, exc: Exception,
+                          investigation_id: str | None = None) -> None:
+    """Log exception origin without prompts, model output, or arbitrary values."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    frame = next((item for item in reversed(frames)
+                  if os.path.basename(item.filename) in {
+                      "investigator_service.py", "schemas.py", "investigator_store.py"}),
+                 frames[-1] if frames else None)
+    if isinstance(exc, ValidationError):
+        safe_id = investigation_id if isinstance(investigation_id, str) \
+            and re.fullmatch(r"[a-f0-9]{32}", investigation_id) else "unknown"
+        locations = []
+        for error in exc.errors(include_input=False):
+            loc = []
+            for part in error.get("loc", ())[:8]:
+                if isinstance(part, int):
+                    loc.append(part)
+                elif isinstance(part, str) and _SAFE_VALIDATION_LOC_PART.fullmatch(part):
+                    loc.append(part)
+                else:
+                    loc.append("[key]")
+            locations.append({"loc": loc, "type": str(error.get("type", "validation_error"))[:80]})
+        _delivery_log.error(
+            "response_validation_failed stage=%s model=%s locations=%s function=%s line=%s investigation_id=%s",
+            stage, getattr(exc, "title", "PydanticModel")[:100],
+            json.dumps(locations, separators=(",", ":")), frame.name if frame else "unknown",
+            frame.lineno if frame else 0, safe_id)
+        return
+    raw_message = str(exc)
+    message_code = (raw_message if _SAFE_ERROR_CODE.fullmatch(raw_message)
+                    and not SENSITIVE.search(raw_message) else "redacted")
+    _delivery_log.error("response_delivery_failed stage=%s exception_type=%s function=%s line=%s code=%s",
+        stage, type(exc).__name__, frame.name if frame else "unknown",
+        frame.lineno if frame else 0, message_code)
+
+
+def _resolution_evidence_context(recommendations: list[dict]) -> tuple[dict[str, list[dict]], dict[str, dict]]:
+    """Expose only persisted evidence attached to the scoped Resolution recommendations."""
+    by_case: dict[str, list[dict]] = {}
+    catalog: dict[str, dict] = {}
+    for recommendation in recommendations:
+        case_ref = recommendation.get("case_ref")
+        if not isinstance(case_ref, str):
+            continue
+        evidence_rows: list[dict] = []
+        for polarity, field in (("FAVORABLE", "favorable_evidence"),
+                                ("CONTRADICTORY", "contradictory_evidence")):
+            for evidence in recommendation.get(field, []):
+                if not isinstance(evidence, dict):
+                    continue
+                evidence_ref = evidence.get("evidence_ref")
+                if not isinstance(evidence_ref, str) or not evidence_ref:
+                    continue
+                row = {key: evidence.get(key) for key in (
+                    "evidence_ref", "source", "summary", "observed_at", "window",
+                    "metrics", "limitations", "provenance", "component_version")}
+                row.update({"case_ref": case_ref, "polarity": polarity,
+                            "recommendation_action": recommendation.get("action")})
+                evidence_rows.append(row)
+                catalog[evidence_ref] = {
+                    "source": "investigator_analytics",
+                    "summary": str(evidence.get("summary") or "Evidencia persistida de Resolution")[:500],
+                    "case_ref": case_ref, "evidence_source": evidence.get("source"),
+                    "evidence_polarity": polarity,
+                    "recommendation_action": recommendation.get("action"),
+                    "observed_at": (str(evidence.get("observed_at"))
+                                    if evidence.get("observed_at") is not None else None),
+                    "window": evidence.get("window") if isinstance(evidence.get("window"), str) else None,
+                    "metrics_json": json.dumps(evidence.get("metrics", {}), ensure_ascii=False,
+                                                sort_keys=True, separators=(",", ":"))[:1000],
+                    "limitations_json": json.dumps(evidence.get("limitations", []), ensure_ascii=False,
+                                                    separators=(",", ":"))[:500],
+                    "provenance": evidence.get("provenance") if isinstance(evidence.get("provenance"), str) else None,
+                    "component_version": evidence.get("component_version")
+                        if isinstance(evidence.get("component_version"), str) else None,
+                }
+        by_case[case_ref] = evidence_rows
+    return by_case, catalog
+
+
+def _log_claim_validation(investigation_id: str | None, codes: list[str]) -> None:
+    safe_id = investigation_id if isinstance(investigation_id, str) \
+        and re.fullmatch(r"[a-f0-9]{32}", investigation_id) else "unknown"
+    counts: dict[str, int] = {}
+    for code in codes:
+        if re.fullmatch(r"[a-z0-9_]{1,64}", code):
+            counts[code] = counts.get(code, 0) + 1
+    _claim_log.info("claim_validation investigation_id=%s outcomes=%s",
+                    safe_id, json.dumps(counts, sort_keys=True, separators=(",", ":")))
+
+
 def _json(value):
     if not value:
         return []
@@ -63,6 +184,14 @@ def _ordered_run_cases(audit: AuditLog, run_id: str) -> tuple[dict, list[dict]]:
                                 item.get("prioridad") != "Alta",
                                 -(item.get("score_modelo") or 0), item.get("id", 0)))
     return runs[0], rows
+
+
+def _run_data_as_of(audit: AuditLog, run_id: str, run_row: dict) -> str | None:
+    from fraudguard.unified_dataset import data_as_of_for_run
+    engine = getattr(audit, "engine", None)
+    if engine is None:
+        return run_row.get("inicio")
+    return data_as_of_for_run(engine, run_id, run_row.get("inicio"))
 
 
 def build_case_context(audit: AuditLog, run_id: str, case_ref: str) -> tuple[dict, str, dict]:
@@ -86,7 +215,8 @@ def build_case_context(audit: AuditLog, run_id: str, case_ref: str) -> tuple[dic
                              "value": SENSITIVE.sub("[redacted]", str(finding.get("evidencia", "")))[:240]})
     summary = {"status": "AVAILABLE", "case_ref": case_alias,
                "category": str(row.get("categoria", "")),
-               "confidence": row.get("confianza"), "human_review": bool(row.get("escalado_humano")),
+               "confidence": row.get("confianza"), "human_review": (
+                   None if row.get("escalado_humano") is None else bool(row.get("escalado_humano"))),
                "rule_score": row.get("score_reglas"), "transaction_count": row.get("n_tx"),
                "total_amount": row.get("monto_total"),
                "evidence_refs": ["CASE-EV-0000", *[item["evidence_ref"] for item in evidence]]}
@@ -111,7 +241,7 @@ def build_case_context(audit: AuditLog, run_id: str, case_ref: str) -> tuple[dic
         "confidence": summary["confidence"], "human_review": summary["human_review"],
         "rule_score": summary["rule_score"], "transaction_count": summary["transaction_count"],
         "total_amount": summary["total_amount"]}
-    as_of = run_row.get("inicio")
+    as_of = _run_data_as_of(audit, run_id, run_row)
     entity_id = row.get("cliente_id")
     eligible_lineages = _event_lineages(audit.engine, entity_id)
     if config.DNA_ENABLED and as_of:
@@ -221,13 +351,16 @@ def build_compare_case_context(audit: AuditLog, run_id: str,
                 "evidence": SENSITIVE.sub("[redacted]", str(item.get("evidencia") or ""))[:160]})
         missing = [name for name, value in (
             ("model_score", row.get("score_modelo")), ("rule_score", row.get("score_reglas")),
-            ("transaction_count", row.get("n_tx")), ("priority", row.get("prioridad"))) if value is None]
+            ("transaction_count", row.get("n_tx")), ("priority", row.get("prioridad")),
+            ("category", row.get("categoria")), ("human_review", row.get("escalado_humano")),
+            ("rules", row.get("hallazgos"))) if value is None]
         records.append({"case_ref": alias, "category": str(row.get("categoria") or "") or None,
             "priority": str(row.get("prioridad") or "") or None,
             "model_score": _finite_number(row.get("score_modelo")),
             "rule_score": _finite_number(row.get("score_reglas")),
             "transaction_count": _finite_number(row.get("n_tx")),
-            "human_review": bool(row.get("escalado_humano")), "rules": rules,
+            "human_review": (None if row.get("escalado_humano") is None
+                             else bool(row.get("escalado_humano"))), "rules": rules,
             "missing_fields": missing})
     comparison = compare_case_records(records, case_refs)
     aggregate_facts = comparison_facts(comparison)
@@ -249,14 +382,18 @@ def build_compare_case_context(audit: AuditLog, run_id: str,
         catalog[case_evidence_ref(records[0]["case_ref"])].update(aggregate_facts)
     context = {"case_alias": case_refs[0], "case_aliases": list(case_refs),
         "target_entity_alias": "", "entity_aliases": [], "case_records": records,
-        "run_as_of": run_row.get("inicio"),
+        "run_as_of": _run_data_as_of(audit, run_id, run_row),
         "comparison": comparison,
+        "evidence_namespace": uuid.uuid4().hex[:12],
         "tools": {
             "get_selected_case_summaries": {"status": "AVAILABLE",
                 "case_refs": list(case_refs), "evidence_refs": list(comparison["evidence_refs"])},
             "compare_selected_cases": comparison,
             "get_selected_case_evidence": {"status": "AVAILABLE",
                 "case_refs": list(case_refs), "evidence_refs": list(comparison["evidence_refs"])},
+            **{name: {"status": "AVAILABLE", "evidence_refs": []} for name in (
+                "get_risk_group_profile", "compare_risk_groups", "get_common_rule_patterns",
+                "get_rule_cooccurrence", "get_score_distribution")},
         }}
     return context, case_refs[0], catalog
 
@@ -264,7 +401,8 @@ def build_compare_case_context(audit: AuditLog, run_id: str,
 def build_execution_context(audit: AuditLog, run_id: str,
                             exclude_case_refs: list[str] | None = None) -> tuple[dict, str, dict]:
     """Create compact run-level evidence while retaining sanitized details only for MCP reads."""
-    from fraudguard.investigator_compare import case_evidence_ref, summarize_execution_records
+    from fraudguard.investigator_compare import (case_evidence_ref, prioritize_execution_records,
+                                                 summarize_execution_records)
     run_row, ordered = _ordered_run_cases(audit, run_id)
     if len(ordered) > 5000:
         raise InvestigatorScopeNotFound("execution_case_limit_exceeded")
@@ -292,13 +430,16 @@ def build_execution_context(audit: AuditLog, run_id: str,
                           "evidence": SENSITIVE.sub("[redacted]", str(item.get("evidencia") or ""))[:160]})
         missing = [name for name, value in (
             ("model_score", row.get("score_modelo")), ("rule_score", row.get("score_reglas")),
-            ("transaction_count", row.get("n_tx")), ("priority", row.get("prioridad"))) if value is None]
+            ("transaction_count", row.get("n_tx")), ("priority", row.get("prioridad")),
+            ("category", row.get("categoria")), ("human_review", row.get("escalado_humano")),
+            ("rules", row.get("hallazgos"))) if value is None]
         records.append({"case_ref": alias, "category": str(row.get("categoria") or "") or None,
             "priority": str(row.get("prioridad") or "") or None,
             "model_score": _finite_number(row.get("score_modelo")),
             "rule_score": _finite_number(row.get("score_reglas")),
             "transaction_count": _finite_number(row.get("n_tx")),
-            "human_review": bool(row.get("escalado_humano")), "rules": rules,
+            "human_review": (None if row.get("escalado_humano") is None
+                             else bool(row.get("escalado_humano"))), "rules": rules,
             "missing_fields": missing})
     aggregate = summarize_execution_records(records)
     if excluded:
@@ -306,10 +447,19 @@ def build_execution_context(audit: AuditLog, run_id: str,
         aggregate = summarize_execution_records(records)
     ref = "RUN-EV-AGG-0001"
     context = {"case_alias": "RUN-EXECUTION", "case_aliases": [],
+        "evidence_namespace": uuid.uuid4().hex[:12],
         "execution_scope": True, "case_records": records, "execution_summary": aggregate,
-        "run_as_of": run_row.get("inicio"), "target_entity_alias": "", "entity_aliases": [],
+        "run_as_of": _run_data_as_of(audit, run_id, run_row), "target_entity_alias": "", "entity_aliases": [],
         "tools": {"get_execution_summary": aggregate,
-                  "get_execution_case_details": {"status": "AVAILABLE", "evidence_refs": []}}}
+                  "get_execution_case_details": {"status": "AVAILABLE", "evidence_refs": []},
+                  "get_selected_case_summaries": {"status": "AVAILABLE", "evidence_refs": []},
+                  "compare_selected_cases": {"status": "AVAILABLE", "evidence_refs": []},
+                  "get_selected_case_evidence": {"status": "AVAILABLE", "evidence_refs": []},
+                  "get_execution_priority_candidates": {"status": "AVAILABLE",
+                      "evidence_refs": [f"RUN-EV-PRIORITY-{n:04d}" for n in range(1, 11)]},
+                  **{name: {"status": "AVAILABLE", "evidence_refs": []} for name in (
+                      "get_risk_group_profile", "compare_risk_groups", "get_common_rule_patterns",
+                      "get_rule_cooccurrence", "get_score_distribution")}}}
     facts = {"case_count": aggregate["case_count"],
         "category_distribution": json.dumps(aggregate["category_distribution"], ensure_ascii=False, sort_keys=True),
         "priority_distribution": json.dumps(aggregate["priority_distribution"], ensure_ascii=False, sort_keys=True),
@@ -324,6 +474,15 @@ def build_execution_context(audit: AuditLog, run_id: str,
         "transaction_count_sum": aggregate["transaction_count"]["sum"]}
     catalog = {ref: {"source": "case",
         "summary": "Agregaciones deterministas de la ejecución completa", **facts}}
+    for limit in range(1, 11):
+        priority = prioritize_execution_records(records, limit)
+        priority_ref = f"RUN-EV-PRIORITY-{limit:04d}"
+        catalog[priority_ref] = {"source": "case",
+            "summary": "Candidatos ordenados por prioridad y score ya persistidos; no es una política o score nuevo.",
+            "candidate_count": priority.get("count", 0),
+            "ordering": priority.get("ordering", ""),
+            "candidates_json": json.dumps(priority.get("candidates", []), ensure_ascii=False,
+                                           sort_keys=True, separators=(",", ":"))[:3000]}
     for record in records:
         evidence_ref = case_evidence_ref(record["case_ref"])
         rule_text = "; ".join(f"{rule['rule_id']} {rule['meaning'] or rule['name']}: {rule['evidence']}"
@@ -474,97 +633,25 @@ def _network_context(engine, target_entity_id: str, as_of: str, target_alias: st
             "target_alias": target_alias, "allowed_aliases": sorted(allowed)}
 
 
-def _question_tool(question: str, tools: list[dict]) -> str | None:
-    """Conservative intent mapping used only for deterministic recovery, never tool selection."""
-    text = question.casefold()
-    full_run_phrases = ("ejecución completa", "ejecucion completa", "toda la ejecución",
-        "toda la ejecucion", "reglas más frecuentes", "reglas mas frecuentes",
-        "carga de revisión", "carga de revision", "distribución de scores",
-        "distribucion de scores", "en esta ejecución", "en esta ejecucion",
-        "across the full run", "whole execution")
-    if any(phrase in text for phrase in full_run_phrases) and any(
-            item.get("tool") == "get_execution_summary" for item in tools):
-        return "get_execution_summary"
-    comparison_phrases = ("casos seleccionados", "casos seleccionad", "casos en común", "casos en comun",
-        "entre estos casos", "entre los casos", "comparar casos", "compara los casos", "comparación de casos",
-        "comparacion de casos", "diferencias entre", "qué reglas tienen en común", "que reglas tienen en comun",
-        "diferencias relevantes", "scores más altos", "scores mas altos", "score más alto", "score mas alto",
-        "porcentaje requiere revisión", "porcentaje requiere revision", "porcentaje de casos",
-        "revisión humana", "revision humana", "atención prioritaria", "atencion prioritaria",
-        "evidencia respalda", "evidence supports their classifications",
-        "which rules are common", "compare these cases", "differences between the cases", "highest scores")
-    if any(phrase in text for phrase in comparison_phrases):
-        return "compare_selected_cases" if any(
-            item.get("tool") == "compare_selected_cases" for item in tools) else None
-    intents = [
-        ("get_shared_entities", ("dispositivo", "tarjeta", "comparte", "compartid", "entidades vinculadas",
-                                  "shared device", "shared card", "devices shared", "cards shared",
-                                  "shared with other entities")),
-        ("get_behavior_changes", ("cambio conductual", "cambios conductuales", "cambio de comportamiento",
-                                   "behavioral changes", "behavior changes")),
-        ("get_behavior_profile", ("perfil conductual", "perfil de comportamiento", "historial conductual",
-                                   "behavioral profile", "behavior profile")),
-        ("get_case_evidence", ("evidencia del caso", "reglas activadas", "reglas de negocio",
-                                "reglas que activo", "reglas que activó", "reglas que se activaron",
-                                "qué reglas", "que reglas", "hallazgos del caso", "significan",
-                                "significado de las reglas", "recorded evidence", "case evidence",
-                                "activated rules")),
-        ("get_case", ("resumen del caso", "categoría del caso", "estado de revisión", "summarize this case",
-                       "case category", "review status")),
-        ("search_fraud_memory", ("política", "regla r", "documentación", "fraud memory", "policy", "rule r")),
-        ("get_data_availability", ("fuentes disponibles", "disponibilidad de datos", "available data sources")),
-    ]
-    matches = [tool for tool, phrases in intents if any(phrase in text for phrase in phrases)]
-    if len(matches) != 1:
-        return None
-    return matches[0] if any(item.get("tool") == matches[0] for item in tools) else None
-
-
 def render_investigation_result(result: dict, context: dict, catalog: dict,
                                 question: str = "") -> tuple[str, str, list[dict]]:
     """Render only locally verified facts from tool outputs and a source-specific evidence catalog."""
     insufficient = ("INSUFFICIENT",
         "La información disponible no permite responder con evidencia verificada.", [])
-    if result.get("status") != "EVIDENCE_BACKED":
-        # No recovery after scope/security rejection or invented/unverified references.
-        blocked = set(result.get("limitations", [])) & {
-            "invalid_or_unverified_final_response", "tool_scope_violation", "unauthorized_tool_attempt",
-            "unexpected_arguments", "out_of_scope_arguments", "unverified_evidence_reference"}
-        if blocked:
-            return insufficient
-        relevant_tool = _question_tool(question, result.get("consulted_tools", []))
-        if not relevant_tool:
-            return insufficient
-        relevant_result = next((item.get("result") for item in reversed(result.get("consulted_tools", []))
-                                if item.get("tool") == relevant_tool and isinstance(item.get("result"), dict)), None)
-        if not relevant_result or relevant_result.get("status") not in {"AVAILABLE", "COMPLETE"}:
-            return insufficient
-        verified_refs = relevant_result.get("evidence_refs", [])
-        if (not verified_refs or len(verified_refs) != len(set(verified_refs))
-                or not set(verified_refs) <= set(catalog)):
-            return insufficient
-        result = {**result, "status": "EVIDENCE_BACKED", "findings": verified_refs}
-    compare_aliases = context.get("case_aliases", [])
-    comparison_result = None
-    if compare_aliases:
-        compare_tool = next((item for item in reversed(result.get("consulted_tools", []))
-            if item.get("tool") == "compare_selected_cases" and isinstance(item.get("result"), dict)), None)
-        comparison_result = compare_tool.get("result") if compare_tool else None
-        expected_refs = [f"CMP-EV-{alias}" for alias in compare_aliases]
-        if (not isinstance(comparison_result, dict) or comparison_result.get("status") != "AVAILABLE"
-                or comparison_result.get("case_count") != len(compare_aliases)
-                or comparison_result.get("evidence_refs") != expected_refs
-                or not set(expected_refs) <= set(catalog)):
-            return insufficient
-        # A complete, server-side deterministic aggregate is required for a compare answer.
-        # The model cannot narrow the selected set or supply aggregate values itself.
-        result = {**result, "status": "EVIDENCE_BACKED", "findings": expected_refs}
-    selected = result.get("findings", [])
-    if not selected or len(selected) != len(set(selected)):
-        return insufficient
+    conversational = {"CONVERSATIONAL", "OUT_OF_SCOPE", "UNAUTHORIZED_ACTION", "CLARIFICATION"}
+    if result.get("status") in conversational:
+        return result["status"], result.get("answer", "No puedo responder esa solicitud."), []
     tool_outputs = result.get("consulted_tools", [])
+    investigation_id = result.get("investigation_id")
+    finding_cache: dict[str, dict | None] = {}
+
+    def get_finding(ref: str) -> dict | None:
+        if ref not in finding_cache:
+            with measure_performance("finding_pydantic_validation"):
+                finding_cache[ref] = _finding_from_catalog(ref, catalog, investigation_id)
+        return finding_cache[ref]
+
     catalog = dict(catalog)
-    # RAG refs are accepted only when backed by a consulted result whose ID and content hash agree.
     from fraudguard.fraud_memory import RetrievedChunk, evidence_ref as rag_evidence_ref
     for item in tool_outputs:
         if item.get("tool") != "search_fraud_memory" or not isinstance(item.get("result"), dict):
@@ -576,8 +663,8 @@ def render_investigation_result(result: dict, context: dict, catalog: dict,
                 continue
             if (chunk.evidence_ref != rag_evidence_ref(chunk.chunk_id)
                     or hashlib.sha256(chunk.content.encode("utf-8")).hexdigest() != chunk.content_hash
-                    or chunk.source not in config.RAG_ALLOWED_SOURCES
-                    and not any(chunk.source.startswith(source) for source in config.RAG_ALLOWED_SOURCES)):
+                    or not any(chunk.source == source or chunk.source.startswith(source)
+                               for source in config.RAG_ALLOWED_SOURCES)):
                 continue
             catalog[chunk.evidence_ref] = {"source": "fraud_memory", "summary": chunk.content,
                 "document_id": chunk.document_id, "document_source": chunk.source,
@@ -588,252 +675,974 @@ def render_investigation_result(result: dict, context: dict, catalog: dict,
     observed_refs = {ref for item in tool_outputs if isinstance(item, dict)
                      and isinstance(item.get("result"), dict)
                      for ref in item["result"].get("evidence_refs", []) if isinstance(ref, str)}
-    if not set(selected) <= observed_refs or not set(selected) <= set(catalog):
-        return insufficient
-
-    execution_tool = next((item for item in reversed(tool_outputs)
-        if item.get("tool") == "get_execution_summary" and isinstance(item.get("result"), dict)
-        and item["result"].get("status") == "AVAILABLE"), None)
-    if execution_tool:
-        aggregate = execution_tool["result"]
-        aggregate_ref = "RUN-EV-AGG-0001"
-        if aggregate.get("evidence_refs") != [aggregate_ref] or aggregate_ref not in catalog:
+    historical_refs = {ref for ref in context.get("historical_evidence_refs", [])
+                       if isinstance(ref, str) and ref in catalog}
+    authorized_refs = observed_refs | historical_refs
+    selected = result.get("findings", [])
+    topics = set(result.get("topics", []))
+    renderable_status = result.get("status") == "EVIDENCE_BACKED"
+    safe_insufficient_fallback = (result.get("status") == "INSUFFICIENT"
+        and set(result.get("limitations", [])) <= {"insufficient_verified_evidence",
+            "planner_no_final_contract", "planning_budget_exhausted", "unstructured_final_response"}
+        and result.get("intent") in INTENT_VALUES
+        and bool(result.get("topics"))
+        and bool(tool_outputs))
+    if renderable_status or safe_insufficient_fallback:
+        fallback_refs = observed_refs if safe_insufficient_fallback else set(selected)
+        if safe_insufficient_fallback:
+            selected = sorted(fallback_refs)
+        if (not selected or len(selected) != len(set(selected))
+                or not set(selected) <= authorized_refs or not set(selected) <= set(catalog)):
             return insufficient
-        if aggregate_ref not in selected:
-            return insufficient
-        score = aggregate.get("score_distribution", {})
-        human_review = aggregate.get("human_review", {})
-        categories = aggregate.get("category_distribution", {})
-        priorities = aggregate.get("priority_distribution", {})
-        frequent = aggregate.get("rule_frequency", [])[:5]
-        frequent_text = ", ".join(f"{rule.get('rule_id')} ({rule.get('count')})" for rule in frequent)
-        response = (f"Ejecución completa: {aggregate.get('case_count')} casos persistidos. "
-            f"Reglas más frecuentes: {frequent_text or 'sin reglas registradas'}. "
-            f"Prioridades: {', '.join(f'{key}: {value}' for key, value in priorities.items()) or 'no disponible'}. "
-            f"Categorías: {', '.join(f'{key}: {value}' for key, value in categories.items()) or 'no disponible'}. "
-            f"Scores del modelo: mínimo {score.get('minimum')}, mediana {score.get('median')}, "
-            f"máximo {score.get('maximum')}. Revisión humana requerida: {human_review.get('required')} casos "
-            f"({human_review.get('percentage'):.1f}%)." if isinstance(human_review.get("percentage"), (int, float))
-            else f"Ejecución completa: {aggregate.get('case_count')} casos. "
-                 "Las métricas de revisión humana no están disponibles.")
-        facts = {key: value for key, value in catalog[aggregate_ref].items()
-                 if key not in {"source", "summary"} and isinstance(value, (str, int, float, bool, type(None)))}
-        finding = InvestigationFinding(evidence_ref=aggregate_ref, source="case",
-            summary="Agregación determinista calculada sobre todos los casos persistidos de esta ejecución.",
-            facts=facts).model_dump()
-        partial = bool(aggregate.get("missing_fields"))
-        return ("PARTIAL" if partial else "ANSWERED", response[:1200], [finding])
-
-    is_rule_explanation = any(token in question.casefold() for token in ("regla", "rule"))
-    if is_rule_explanation:
-        evidence_tool = next((item for item in reversed(tool_outputs)
-            if item.get("tool") == "get_case_evidence" and isinstance(item.get("result"), dict)
-            and item["result"].get("status") == "AVAILABLE"), None)
-        if evidence_tool:
-            evidence_refs = evidence_tool["result"].get("evidence_refs", [])
-            if not evidence_refs or not set(evidence_refs) <= observed_refs or not set(evidence_refs) <= set(catalog):
-                return insufficient
-            selected = evidence_refs
-
-    findings: list[dict] = []
-    network_outputs = []
-    for item in tool_outputs:
-        if item.get("tool") != "get_shared_entities" or not isinstance(item.get("result"), dict):
-            continue
-        try:
-            network_outputs.append(SharedEntitiesResult.model_validate(item["result"]))
-        except Exception:  # malformed tool output cannot become a claim
-            continue
-
-    network_selected = {ref for ref in selected if catalog[ref].get("source") == "fraud_network"}
-    shared_answer = None
-    shared_refs_used: set[str] = set()
-    if network_selected:
-        for shared in network_outputs:
-            if (shared.status != "AVAILABLE" or not shared.source_complete or not shared.relations
-                    or not set(shared.evidence_refs) <= observed_refs
-                    or not set(shared.evidence_refs) <= set(catalog)
-                    or not (network_selected & set(shared.evidence_refs))):
-                continue
-            relation_findings = []
-            for relation in shared.relations:
-                related_aliases = sorted({link.entity_alias for link in relation.related_entities})
-                relation_refs = sorted({ref for link in relation.related_entities
-                                        for ref in link.evidence_refs})
-                if (not related_aliases or not set(relation_refs) <= observed_refs
-                        or not set(relation_refs) <= set(catalog)):
-                    continue
-                # Check the reference catalog agrees with the tool's typed relationship.
-                if any(catalog[ref].get("artifact_alias") != relation.artifact_alias
-                       or catalog[ref].get("artifact_type") != relation.artifact_type
-                       for ref in relation_refs):
+        claims = result.get("claims", [])
+        if claims:
+            rendered_claims = []
+            accepted_claims = []
+            finding_refs = set()
+            covered_topics: set[str] = set()
+            omitted_claims = 0
+            invalid_finding_claims = 0
+            claim_audit_codes: list[str] = []
+            for claim in claims:
+                refs = claim.get("evidence_refs", [])
+                claim_topics = set(claim.get("topics", []))
+                # A fabricated or unconsulted reference is a security/integrity failure;
+                # never hide it behind a local renderer.
+                with measure_performance("claim_reference_validation"):
+                    invalid_refs = (not refs or not set(refs) <= set(selected)
+                                    or not set(refs) <= authorized_refs)
+                if invalid_refs:
+                    result["validated_claims"] = []
+                    claim_audit_codes.append("reference_not_selected_or_observed")
+                    _log_claim_validation(investigation_id, claim_audit_codes)
                     return insufficient
-                relation_findings.append(InvestigationFinding(
-                    evidence_ref=relation_refs[0], source="fraud_network",
-                    summary=(f"La entidad {shared.target_alias} comparte {relation.artifact_type.lower()} "
-                             f"{relation.artifact_alias} con {len(related_aliases)} entidad(es) adicional(es)."),
-                    facts={"artifact_type": relation.artifact_type,
-                           "artifact_alias": relation.artifact_alias,
-                           "related_entity_aliases": ",".join(related_aliases),
-                           "related_entity_count_for_artifact": len(related_aliases),
-                           "related_entity_count_total": shared.related_entity_count,
-                           "device_related_entity_count": shared.device_related_entity_count,
-                           "card_related_entity_count": shared.card_related_entity_count,
-                           "window_days": shared.window_days,
-                           "as_of": shared.as_of.isoformat() if shared.as_of else None,
-                           "supporting_evidence_refs": ",".join(relation_refs),
-                           "interpretation": "relación descriptiva; no concluye fraude"}).model_dump())
-            if len(relation_findings) != len(shared.relations):
-                continue
-            findings.extend(relation_findings)
-            shared_refs_used = set(shared.evidence_refs)
-            shared_answer = (f"En la ventana de {shared.window_days} días al {shared.as_of.isoformat()}, "
-                f"el snapshot completo muestra {shared.related_entity_count} entidades adicionales únicas "
-                f"(excluye a {shared.target_alias}): {shared.device_related_entity_count} vinculadas por "
-                f"dispositivo y {shared.card_related_entity_count} por tarjeta. Los atributos compartidos "
-                "son descriptivos y no constituyen una conclusión de fraude.")
-            break
-        if shared_answer is None:
-            return insufficient
-        # The model must select at least one verified reference from the queried tool.
-        # The local renderer derives the complete count from the full, validated MCP result.
-        if not network_selected <= shared_refs_used:
-            return insufficient
-
-    for ref in selected:
-        entry = catalog[ref]
-        if entry.get("source") == "fraud_network":
-            if not network_selected:
+                if not claim_topics or not claim_topics <= topics:
+                    omitted_claims += 1
+                    claim_audit_codes.append("topic_not_requested")
+                    continue
+                # Numeric values in a generated claim must appear in its cited structured
+                # evidence. This catches mismatched counts, but is not semantic proof.
+                with measure_performance("claim_numeric_fact_validation"):
+                    evidence_blob = json.dumps([catalog[ref] for ref in refs], ensure_ascii=False)
+                    evidence_blob = re.sub(r"\b[A-Z][A-Z0-9]*-[A-Z0-9-]+\b", " ", evidence_blob)
+                    allowed_numbers = _normalized_numbers(evidence_blob)
+                    claim_text = re.sub(r"\b[A-Z][A-Z0-9]*-[A-Z0-9-]+\b", " ", claim.get("text", ""))
+                    claim_numbers = _normalized_numbers(claim_text)
+                    unsupported_numbers = not claim_numbers <= allowed_numbers
+                if unsupported_numbers:
+                    omitted_claims += 1
+                    claim_audit_codes.append("numeric_fact_not_in_cited_evidence")
+                    continue
+                claim_findings = [get_finding(ref) for ref in refs]
+                if any(item is None for item in claim_findings):
+                    omitted_claims += 1
+                    invalid_finding_claims += 1
+                    claim_audit_codes.append("finding_contract_invalid")
+                    continue
+                finding_cache.update(zip(refs, claim_findings))
+                finding_refs.update(refs)
+                covered_topics.update(claim_topics)
+                accepted_claims.append(claim)
+                rendered_claims.append(claim["text"])
+                claim_audit_codes.append("accepted_structural_and_reference_checks")
+            _log_claim_validation(investigation_id, claim_audit_codes)
+            result["validated_claims"] = accepted_claims
+            if omitted_claims:
+                result["synthesis_limitations"] = list(dict.fromkeys([
+                    *result.get("synthesis_limitations", []),
+                    "irrelevant_or_unsupported_claims_omitted"]))
+            if invalid_finding_claims:
+                result["limitations"] = list(dict.fromkeys([
+                    *result.get("limitations", []), "finding_contract_invalid"]))
+                result["rendered_response_mode"] = "GENERATED_VERIFIED" if accepted_claims else "DETERMINISTIC_VERIFIED"
+            non_blocking_caveats = {"no_fraud_conclusion", "association_not_causation",
+                "descriptive_not_causal", "score_not_calibrated_probability",
+                "priority_not_fraud_confirmation", "small_sample_limit",
+                "irrelevant_or_unsupported_claims_omitted"}
+            active_synthesis_limitations = set(result.get("synthesis_limitations", [])) - non_blocking_caveats
+            deterministic_comparison_topics = {"CASE_COMPARISON", "CASE_EVIDENCE",
+                "RULE_FREQUENCY", "HITL_LOAD", "PRIORITY_DISTRIBUTION", "SCORE_DISTRIBUTION"}
+            if topics and topics <= deterministic_comparison_topics:
+                # The model may cite only examples from a complete selected-case comparison.
+                # Once its references pass validation, render the full server-computed scope so
+                # omitted cases do not disappear from an otherwise successful group analysis.
+                complete_comparison = _render_deterministic_focus(topics, tool_outputs, catalog,
+                    context, observed_refs, investigation_id=investigation_id)
+                if complete_comparison is not None and complete_comparison[0] == "ANSWERED":
+                    result["validated_claims"] = []
+                    result["rendered_response_mode"] = "DETERMINISTIC_VERIFIED"
+                    if active_synthesis_limitations or invalid_finding_claims:
+                        complete_comparison = ("PARTIAL", complete_comparison[1], complete_comparison[2])
+                    return complete_comparison
+            if not accepted_claims:
+                # Only answer from a topic-specific local renderer using the exact
+                # consulted result; expose that generated claims were omitted.
+                local = _render_deterministic_focus(topics, tool_outputs, catalog,
+                    context, set(selected), investigation_id=investigation_id)
+                if local and (invalid_finding_claims or active_synthesis_limitations):
+                    local = ("PARTIAL", local[1], local[2])
+                if local is not None:
+                    result["rendered_response_mode"] = "DETERMINISTIC_VERIFIED"
+                return local if local is not None else insufficient
+            if not finding_refs <= set(selected):
                 return insufficient
-            continue
-        if entry.get("source") == "fraud_memory":
-            findings.append(InvestigationFinding(evidence_ref=ref, source="fraud_memory",
-                summary="Fragmento documental recuperado; debe interpretarse como documentación, "
-                        "no como hecho del caso.", facts={key: value for key, value in entry.items()
-                        if key not in {"source", "summary"}}).model_dump())
-            continue
-        facts = {key: value for key, value in entry.items()
-                 if key not in {"source", "summary", "evidence_ref"}
-                 and isinstance(value, (str, int, float, bool, type(None)))}
-        findings.append(InvestigationFinding(evidence_ref=ref, source=entry["source"],
-            summary=entry["summary"], facts=facts).model_dump())
+            findings = [finding_cache[ref] for ref in sorted(finding_refs)]
+            active_limitations = active_synthesis_limitations
+            status = "ANSWERED" if (topics <= covered_topics and not omitted_claims
+                                     and not active_limitations) else "PARTIAL"
+            narrative = "\n\n".join(rendered_claims)
+            missing = topics - covered_topics
+            if covered_topics == {"RULE_COOCCURRENCE"}:
+                by_tool = {item.get("tool"): item.get("result", {}) for item in tool_outputs
+                           if isinstance(item, dict) and isinstance(item.get("result"), dict)}
+                cooccurrence = _render_deterministic_analytics(
+                    {"RULE_COOCCURRENCE"}, by_tool, catalog, context, set(selected), investigation_id)
+                if cooccurrence is not None:
+                    narrative = cooccurrence[1]
+                    if missing:
+                        missing_labels = ", ".join(_investigator_topic_label(topic) for topic in sorted(missing))
+                        narrative += ("\n\nNo encontré evidencia suficiente para responder sobre: "
+                                      f"{missing_labels}.")
+                    result["validated_claims"] = []
+                    result["rendered_response_mode"] = "DETERMINISTIC_VERIFIED"
+                    return status, narrative[:1200], cooccurrence[2]
+            if missing:
+                missing_labels = ", ".join(_investigator_topic_label(topic) for topic in sorted(missing))
+                narrative += ("\n\nNo encontré evidencia suficiente para responder sobre: "
+                              f"{missing_labels}.")
+            # A complete server-side selected-case comparison is itself a bounded,
+            # trustworthy source for every selected alias. Preserve that full scope even
+            # when synthesis also requested a topic the comparison cannot answer.
+            comparison = _render_deterministic_focus({"CASE_COMPARISON"}, tool_outputs,
+                catalog, context, observed_refs, investigation_id=investigation_id)
+            expected_case_count = len(context.get("case_aliases", []))
+            if (comparison is not None and comparison[0] == "ANSWERED"
+                    and expected_case_count >= 2 and len(comparison[2]) == expected_case_count):
+                if topics <= {"CASE_COMPARISON", "CASE_EVIDENCE", "RULE_FREQUENCY",
+                              "HITL_LOAD", "PRIORITY_DISTRIBUTION", "SCORE_DISTRIBUTION"}:
+                    result["validated_claims"] = []
+                    result["rendered_response_mode"] = "DETERMINISTIC_VERIFIED"
+                    return comparison
+                response = comparison[1]
+                missing = topics - {"CASE_COMPARISON", "CASE_EVIDENCE", "RULE_FREQUENCY",
+                    "HITL_LOAD", "PRIORITY_DISTRIBUTION", "SCORE_DISTRIBUTION"}
+                missing_labels = ", ".join(_investigator_topic_label(topic) for topic in sorted(missing))
+                response += (f" No encontré evidencia suficiente para responder sobre: {missing_labels}."
+                    if missing_labels else " No pude respaldar por completo todos los aspectos solicitados.")
+                result["validated_claims"] = []
+                result["rendered_response_mode"] = "DETERMINISTIC_VERIFIED"
+                return "PARTIAL", response[:1200], comparison[2]
+            result["rendered_response_mode"] = "GENERATED_VERIFIED"
+            return status, narrative[:1200], findings
+        # A failed/unavailable synthesis may fall back only to a matching, structured focus.
+        local = _render_deterministic_focus(topics, tool_outputs, catalog, context, set(selected),
+                                            investigation_id=investigation_id)
+        if local is not None:
+            result["validated_claims"] = []
+            result["rendered_response_mode"] = "DETERMINISTIC_VERIFIED"
+        return local if local is not None else insufficient
 
-    if not findings:
-        return insufficient
-    if comparison_result is not None:
-        from fraudguard.investigator_compare import comparison_facts
-        facts = comparison_facts(comparison_result)
-        distribution = comparison_result.get("category_distribution", {})
-        priorities = comparison_result.get("priority_distribution", {})
-        common_rules = comparison_result.get("common_rules", [])
-        score_distribution = comparison_result.get("score_distribution", {})
-        hitl = comparison_result.get("human_review", {}).get("percentage")
-        hitl_label = f"{hitl:.1f}%" if isinstance(hitl, (int, float)) else "no disponible"
-        score_range = (f"{score_distribution['minimum']:.3f}–{score_distribution['maximum']:.3f}"
-                       if score_distribution.get("minimum") is not None
-                       and score_distribution.get("maximum") is not None else "no disponible")
-        highest = ", ".join(score_distribution.get("highest_scoring_cases", [])) or "no disponible"
-        response = (f"Comparación determinista de {comparison_result['case_count']} casos. "
-            f"Categorías: {', '.join(f'{key}: {value}' for key, value in distribution.items()) or 'sin datos'}. "
-            f"Prioridades: {', '.join(f'{key}: {value}' for key, value in priorities.items()) or 'sin datos'}. "
-            f"Reglas comunes: {', '.join(common_rules) if common_rules else 'ninguna registrada en todos los casos'}. "
-            f"Rango de scores de modelo: {score_range}; valor(es) máximo(s) en: {highest}. "
-            f"Revisión humana requerida: {hitl_label}. "
-            "Los conteos corresponden a casos seleccionados, no a clientes únicos; no se infieren vínculos entre casos.")
-        # Attach aggregate values to the first authorized per-case reference, not model prose.
-        if findings:
-            findings[0]["facts"].update(facts)
-    else:
-        if is_rule_explanation:
-            rule_findings = [item for item in findings if item.get("source") == "case"
-                             and str(item.get("facts", {}).get("rule", "")).startswith("R")]
-            if not rule_findings:
-                return insufficient
+    return insufficient
+
+
+def _investigator_topic_label(topic: str) -> str:
+    """Human-readable name for a requested focus that was not evidence-backed."""
+    labels = {
+        "RULE_FREQUENCY": "frecuencia de reglas",
+        "HITL_LOAD": "carga de revisión humana",
+        "EXECUTION_SUMMARY": "resumen de la ejecución",
+        "PRIORITIZATION": "priorización de casos",
+        "PRIORITY_DISTRIBUTION": "distribución de prioridades",
+        "CASE_EVIDENCE": "evidencia de los casos",
+        "CASE_STATUS": "estado de los casos",
+        "CASE_COMPARISON": "comparación entre casos",
+        "BEHAVIOR_PROFILE": "perfil de comportamiento",
+        "BEHAVIOR_CHANGE": "cambios de comportamiento",
+        "NETWORK_RELATIONSHIPS": "relaciones de red",
+        "POLICY_DOCUMENTATION": "documentación de políticas",
+        "RISK_PROBABILITY": "probabilidad de riesgo",
+        "RULE_COOCCURRENCE": "coincidencia entre reglas",
+        "SCORE_DISTRIBUTION": "distribución de scores",
+        "RISK_GROUP_PROFILE": "perfil del grupo de riesgo",
+        "RISK_GROUP_COMPARISON": "comparación de grupos de riesgo",
+        "OTHER": "el tema adicional de la consulta, que no se pudo identificar con precisión",
+    }
+    return labels.get(topic, topic.replace("_", " ").lower())
+
+
+def _investigator_rule_label(rule_id: str) -> str:
+    rules = config.rules().get("reglas", {})
+    name = str(rules.get(rule_id, {}).get("nombre") or rule_id)
+    name = re.sub(r"\s+vs\.\s+historial", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"\s*\(Z-score\)", "", name, flags=re.IGNORECASE)
+    display_id = f"{rule_id[:1]}-{rule_id[1:]}" if re.fullmatch(r"R\d+", rule_id) else rule_id
+    return f"{name} ({display_id})"
+
+
+def _finding_from_catalog(ref: str, catalog: dict,
+                          investigation_id: str | None = None) -> dict | None:
+    entry = catalog.get(ref)
+    if not isinstance(entry, dict) or entry.get("source") not in {
+            "case", "fraud_dna", "fraud_network", "fraud_memory", "investigator_analytics"}:
+        return None
+    facts = {key: value for key, value in entry.items()
+             if key not in {"source", "summary", "evidence_ref"}}
+    try:
+        # The persisted comparison catalogue can concatenate many rule descriptions;
+        # InvestigationFinding.summary has a deliberate 500-character bound.
+        summary = str(entry.get("summary") or "Evidencia consultada.")[:500]
+        return InvestigationFinding(evidence_ref=ref, source=entry["source"],
+            summary=summary, facts=facts).model_dump()
+    except ValidationError as exc:
+        _log_delivery_failure("evidence_render", exc, investigation_id)
+        return None
+
+
+def _render_deterministic_analytics(topics: set[str], by_tool: dict, catalog: dict,
+                                    context: dict, selected_refs: set[str],
+                                    investigation_id: str | None):
+    """Question-specific factual fallback for verified population aggregates only."""
+    for tool in sorted(ANALYTICAL_TOOL_NAMES):
+        data = by_tool.get(tool)
+        if not isinstance(data, dict) or not verify_analytical_result(
+                tool, data, context.get("evidence_namespace", "")):
+            continue
+        ref = data["evidence_ref"]
+        if ref not in selected_refs or ref not in catalog:
+            continue
+        expected_entry = finding_catalog_entry(tool, data, context.get("evidence_namespace", ""))
+        if expected_entry is None or catalog.get(ref) != expected_entry:
+            continue
+        if tool == "get_common_rule_patterns" and "RULE_FREQUENCY" in topics:
+            patterns = data.get("patterns", [])
+            if patterns:
+                details = "; ".join(f"{item['rule_id']}: {item['case_count']} casos de "
+                    f"{item['denominator_cases']} ({item['case_rate'] * 100:.1f}%)"
+                    for item in patterns[:5])
+                text = (f"Frecuencia por caso en el grupo de {data['group_count']} "
+                    f"(población autorizada: {data['population_count']}): {details}. "
+                    f"No representa transacciones ni clientes únicos. [evidencia {ref}]")
+            else:
+                text = (f"No hay reglas activadas en el grupo de {data['group_count']} casos. "
+                        f"[evidencia {ref}]")
+        elif tool == "get_risk_group_profile" and topics & {
+                "RISK_GROUP_PROFILE", "PRIORITIZATION", "PRIORITY_DISTRIBUTION", "HITL_LOAD"}:
+            hitl, score = data.get("human_review", {}), data.get("model_score", {})
+            text = (f"Grupo: {data.get('group_count')} de {data.get('population_count')} casos; "
+                f"scores disponibles: {score.get('available')}, mediana: {score.get('median')}; "
+                f"revisión humana: {hitl.get('required')} de {hitl.get('available')} registros "
+                f"con estado conocido. El score no se interpreta como probabilidad calibrada de fraude. "
+                f"[evidencia {ref}]")
+        elif tool == "compare_risk_groups" and topics & {"CASE_COMPARISON", "RISK_GROUP_COMPARISON",
+                "RULE_FREQUENCY", "HITL_LOAD", "PRIORITY_DISTRIBUTION", "SCORE_DISTRIBUTION"}:
+            dimensions = data.get("dimensions", {})
+            parts = [f"Comparación descriptiva: grupo A n={data['group_a']['size']}, "
+                     f"grupo B n={data['group_b']['size']}."]
+            general_comparison = bool(topics & {"CASE_COMPARISON", "RISK_GROUP_COMPARISON"})
+            if general_comparison or "SCORE_DISTRIBUTION" in topics:
+                score = dimensions.get("scores", {}).get("statistics", {}).get("model_score", {})
+                score_diff = score.get("difference_a_minus_b", {}).get("mean", {}).get("absolute_a_minus_b")
+                if score_diff is not None:
+                    parts.append(f"Diferencia de medias de model_score (A−B)={score_diff}.")
+            rules = dimensions.get("rules", {}).get("items", [])
+            if rules and (general_comparison or "RULE_FREQUENCY" in topics):
+                parts.append("Diferencias de frecuencia por caso: " + "; ".join(
+                    f"{item['rule_id']} {item['group_a_count']}/{dimensions['rules']['group_a_denominator']} "
+                    f"vs {item['group_b_count']}/{dimensions['rules']['group_b_denominator']}"
+                    for item in rules[:5]) + ".")
+            human_review = dimensions.get("human_review", {})
+            if (general_comparison or "HITL_LOAD" in topics) \
+                    and "group_a" in human_review and "group_b" in human_review:
+                parts.append(f"Revisión humana: {human_review['group_a']['required']}/"
+                    f"{human_review['group_a']['known']} en A y {human_review['group_b']['required']}/"
+                    f"{human_review['group_b']['known']} en B (denominadores conocidos).")
+            for dimension, topic, label in (("categories", "CASE_COMPARISON", "categorías"),
+                                             ("priorities", "PRIORITY_DISTRIBUTION", "prioridades")):
+                data_dimension = dimensions.get(dimension, {})
+                if data_dimension and (general_comparison or topic in topics):
+                    items = data_dimension.get("items", [])[:5]
+                    rendered = "; ".join(f"{item['value']}: "
+                        f"A {item['group_a_count']}/{data_dimension['group_a_available']}, "
+                        f"B {item['group_b_count']}/{data_dimension['group_b_available']}"
+                        for item in items)
+                    if rendered:
+                        parts.append(f"Distribución de {label}: {rendered}.")
+            text = (" ".join(parts) + " No implica causalidad ni probabilidad de fraude. "
+                    f"[evidencia {ref}]")
+        elif tool == "get_rule_cooccurrence" and "RULE_COOCCURRENCE" in topics:
+            pairs = data.get("pairs", [])
+            eligible_cases = int(data.get("rule_evidence_coverage", {}).get(
+                "available_cases", data["group_count"]))
+            pair_lines = []
+            for item in pairs[:5]:
+                count = int(item["joint_case_count"])
+                total = eligible_cases
+                percent = 100 * count / total if total else 0
+                aliases = item.get("case_refs", [])
+                if len(aliases) == count:
+                    case_note = f" Casos: {', '.join(aliases)}."
+                elif aliases:
+                    case_note = (f" Casos de ejemplo: {', '.join(aliases)}"
+                        f" (se muestran {len(aliases)} de {count}).")
+                else:
+                    case_note = " Los alias de los casos no están disponibles."
+                strength = item.get("lift")
+                strength_note = (f" Esa coincidencia apareció {strength:.2f} veces más de lo esperado "
+                    "si las reglas aparecieran de forma independiente." if isinstance(strength, (int, float))
+                    else "")
+                pair_lines.append(
+                    f"{_investigator_rule_label(item['rule_a'])} y {_investigator_rule_label(item['rule_b'])}: "
+                    f"aparecieron juntas en {count} de {total} casos ({percent:.0f}%).{case_note}{strength_note}")
+            text = (" ".join(pair_lines) if pair_lines else
+                f"Ningún par alcanzó el mínimo de {data.get('min_joint_case_count')} casos.")
+            coverage_note = (f" con evidencia de reglas disponible, de {data['group_count']} seleccionados"
+                if eligible_cases != data["group_count"] else " analizados")
+            text = (f"En los {eligible_cases} casos{coverage_note}, estas reglas coincidieron: {text} "
+                    "Es una comparación descriptiva de una muestra pequeña; no demuestra causalidad ni fraude. "
+                    f"[evidencia {ref}]")
+        elif tool == "get_score_distribution" and "SCORE_DISTRIBUTION" in topics:
+            dist = data.get("distribution", {})
+            text = (f"{data['metric']}: disponible={dist.get('available')}, faltantes={dist.get('missing')}, "
+                f"media={dist.get('mean')}, mediana={dist.get('median')}, "
+                f"P25={dist.get('quartiles', {}).get('p25')}, P75={dist.get('quartiles', {}).get('p75')}, "
+                f"IQR={dist.get('iqr')}. No es una probabilidad calibrada. [evidencia {ref}]")
+        else:
+            continue
+        finding = _finding_from_catalog(ref, catalog, investigation_id)
+        if finding is not None:
+            return "ANSWERED", text[:1200], [finding]
+    return None
+
+
+def _render_deterministic_focus(topics: set[str], tool_outputs: list[dict],
+                                catalog: dict, context: dict, selected_refs: set[str], *,
+                                investigation_id: str | None = None):
+    """Narrow local rendering; it never substitutes a general run summary."""
+    by_tool = {item.get("tool"): item.get("result", {}) for item in tool_outputs
+               if isinstance(item, dict) and isinstance(item.get("result"), dict)}
+    analytical = _render_deterministic_analytics(topics, by_tool, catalog, context,
+                                                   selected_refs, investigation_id)
+    if analytical is not None:
+        return analytical
+    if topics & {"RULE_FREQUENCY", "HITL_LOAD", "EXECUTION_SUMMARY"}:
+        data = by_tool.get("get_execution_summary", {})
+        ref = "RUN-EV-AGG-0001"
+        entry = catalog.get(ref, {})
+        try:
+            catalog_rules = json.loads(entry.get("rule_frequency", "[]"))
+            catalog_priorities = json.loads(entry.get("priority_distribution", "{}"))
+        except (TypeError, json.JSONDecodeError):
+            catalog_rules, catalog_priorities = None, None
+        mcp_rules = [{key: item.get(key) for key in ("rule_id", "name", "count")}
+                     for item in data.get("rule_frequency", [])]
+        integrity_ok = (entry.get("case_count") == data.get("case_count")
+            and entry.get("human_review_required") == data.get("human_review", {}).get("required")
+            and entry.get("human_review_percentage") == data.get("human_review", {}).get("percentage")
+            and catalog_rules == mcp_rules
+            and catalog_priorities == data.get("priority_distribution"))
+        if (data.get("status") == "AVAILABLE" and data.get("evidence_refs") == [ref]
+                and ref in catalog and ref in selected_refs and integrity_ok):
+            parts = []
+            if "RULE_FREQUENCY" in topics:
+                counts = data.get("rule_frequency")
+                if not isinstance(counts, list): return None
+                parts.append("Reglas más frecuentes: " + ", ".join(
+                    f"{item['rule_id']} ({item['count']})" for item in counts[:5]))
+            if "HITL_LOAD" in topics:
+                hitl = data.get("human_review", {})
+                if not isinstance(hitl.get("required"), int) or not isinstance(hitl.get("percentage"), (int, float)):
+                    return None
+                parts.append(f"Revisión humana: {hitl['required']} casos ({hitl['percentage']:.2f}%).")
+            if "PRIORITY_DISTRIBUTION" in topics:
+                priorities = data.get("priority_distribution")
+                if not isinstance(priorities, dict): return None
+                parts.append("Prioridades: " + ", ".join(f"{key}: {value}" for key, value in priorities.items()))
+            if "EXECUTION_SUMMARY" in topics and not parts:
+                top_rules = data.get("rule_frequency", [])[:5]
+                parts.append(f"Ejecución de {data.get('case_count')} casos persistidos; "
+                    f"categorías {data.get('category_distribution', {})}; "
+                    f"reglas principales {[(item.get('rule_id'), item.get('count')) for item in top_rules]}; "
+                    f"revisión humana {data.get('human_review', {}).get('required', 'no disponible')} casos.")
+            finding = _finding_from_catalog(ref, catalog, investigation_id)
+            return ("ANSWERED", " ".join(parts), [finding]) if finding else None
+    if "PRIORITIZATION" in topics:
+        data = by_tool.get("get_execution_priority_candidates", {})
+        refs = data.get("evidence_refs", [])
+        ref = refs[0] if len(refs) == 1 else None
+        try:
+            catalog_candidates = json.loads(catalog.get(ref, {}).get("candidates_json", "[]")) if ref else None
+        except (TypeError, json.JSONDecodeError):
+            catalog_candidates = None
+        if (data.get("status") == "AVAILABLE" and ref in selected_refs and ref in catalog
+                and catalog_candidates == data.get("candidates")):
+            candidates = data.get("candidates", [])
+            if not candidates: return None
+            descriptions = []
+            for item in candidates[:5]:
+                reasons = []
+                if item.get("priority") is not None: reasons.append(f"prioridad persistida {item['priority']}")
+                if item.get("model_score") is not None: reasons.append(f"score persistido {item['model_score']}")
+                if item.get("rule_ids"): reasons.append("reglas " + ", ".join(item["rule_ids"]))
+                descriptions.append(f"{item.get('case_ref')} ({'; '.join(reasons) or 'sin detalle disponible'})")
+            aliases = "; ".join(descriptions)
+            response = (f"Candidatos según prioridad operativa y score ya persistidos: {aliases}. "
+                        "Es una orientación para revisar evidencia, no una confirmación de fraude ni un score nuevo.")
+            finding = _finding_from_catalog(refs[0], catalog, investigation_id)
+            return ("ANSWERED", response, [finding]) if finding else None
+    if "CASE_EVIDENCE" in topics:
+        selected_data = by_tool.get("get_selected_case_evidence", {})
+        selected_rows = selected_data.get("evidence", selected_data.get("cases", []))
+        selected_refs_from_tool = selected_data.get("evidence_refs", [])
+        authorized_aliases = set(context.get("case_aliases", []))
+        row_refs = [row.get("evidence_ref") for row in selected_rows
+                    if isinstance(row, dict) and isinstance(row.get("evidence_ref"), str)]
+        row_aliases = {row.get("case_ref") for row in selected_rows
+                       if isinstance(row, dict) and isinstance(row.get("case_ref"), str)}
+        if (selected_data.get("status") == "AVAILABLE" and row_refs
+                and row_refs == selected_refs_from_tool
+                and len(row_refs) == len(set(row_refs))
+                and row_aliases <= authorized_aliases
+                and set(row_refs) <= selected_refs and set(row_refs) <= set(catalog)):
+            findings = [_finding_from_catalog(ref, catalog, investigation_id) for ref in row_refs]
+            if any(item is None for item in findings):
+                return None
+            summaries = [f"{item['facts'].get('case_ref', 'caso autorizado')}: {item['summary']}"
+                         for item in findings]
+            complete_scope = row_aliases == authorized_aliases and not selected_data.get("has_more", False)
+            prefix = "Evidencia consultada" if complete_scope else "Evidencia parcial consultada"
+            response = f"{prefix} para {len(row_aliases)} de {len(authorized_aliases)} casos seleccionados: " \
+                + " ".join(summaries)
+            return ("ANSWERED" if complete_scope else "PARTIAL"), response[:1200], findings
+        data = by_tool.get("get_case_evidence", {})
+        refs = data.get("evidence_refs", [])
+        if data.get("status") == "AVAILABLE" and refs and set(refs) <= set(catalog):
+            findings = [_finding_from_catalog(ref, catalog, investigation_id) for ref in refs]
+            invalid_count = sum(item is None for item in findings)
+            findings = [item for item in findings if item is not None]
+            if not findings: return None
             lines = []
-            incomplete = False
-            for item in rule_findings:
+            for item in findings:
                 facts = item["facts"]
                 rule_id = facts.get("rule")
-                meaning = facts.get("meaning")
-                observed = facts.get("value")
-                if not meaning:
-                    incomplete = True
-                    meaning = item["summary"]
-                lines.append(f"{rule_id} — {meaning}. Evidencia registrada: {observed or 'sin detalle adicional'}.")
-            response = "Reglas registradas para el caso: " + " ".join(lines)
-            if incomplete:
-                response += " El significado detallado no está disponible para todas las reglas."
-                return "PARTIAL", response[:1200], rule_findings[:20]
-            return "ANSWERED", response[:1200], rule_findings[:20]
-        response = shared_answer or "Consulta completada con hechos deterministas y referencias verificables."
-    return "ANSWERED", response, findings
+                meaning = facts.get("meaning") or item["summary"]
+                value = facts.get("value")
+                lines.append(f"{rule_id + ' — ' if isinstance(rule_id, str) else ''}{meaning}"
+                             + (f". Evidencia: {value}." if value else "."))
+            return ("PARTIAL" if invalid_count else "ANSWERED"), \
+                "Evidencia registrada: " + " ".join(lines), findings
+    if "CASE_STATUS" in topics:
+        data = by_tool.get("get_case", {})
+        refs = data.get("evidence_refs", [])
+        ref = next((item for item in refs if item in selected_refs and item in catalog), None)
+        if data.get("status") == "AVAILABLE" and ref:
+            finding = _finding_from_catalog(ref, catalog, investigation_id)
+            if finding is None: return None
+            return "ANSWERED", (f"Caso {data.get('case_ref', 'autorizado')}: categoría "
+                f"{data.get('category', 'no disponible')}; revisión humana "
+                f"{'requerida' if data.get('human_review') else 'no indicada como requerida'}."), [finding]
+    if topics & {"BEHAVIOR_PROFILE", "BEHAVIOR_CHANGE"}:
+        tool_name = "get_behavior_profile" if "BEHAVIOR_PROFILE" in topics else "get_behavior_changes"
+        data = by_tool.get(tool_name, {})
+        refs = data.get("evidence_refs", [])
+        if data.get("status") == "AVAILABLE" and refs and set(refs) <= selected_refs \
+                and set(refs) <= set(catalog):
+            findings = [_finding_from_catalog(ref, catalog, investigation_id) for ref in refs]
+            if any(item is None for item in findings): return None
+            values = {key: value for key, value in data.items()
+                if key not in {"status", "evidence_refs", "reason"} and value is not None}
+            response = ("Perfil conductual disponible: " if tool_name == "get_behavior_profile"
+                        else "Cambios conductuales observados: ") + json.dumps(values, ensure_ascii=False, sort_keys=True)
+            return "ANSWERED", response[:1200], findings
+    if "POLICY_DOCUMENTATION" in topics:
+        refs = by_tool.get("search_fraud_memory", {}).get("evidence_refs", [])
+        if refs and set(refs) <= selected_refs and set(refs) <= set(catalog):
+            findings = [_finding_from_catalog(ref, catalog, investigation_id) for ref in refs]
+            if any(item is None for item in findings): return None
+            return "ANSWERED", "Documentación autorizada recuperada: " + " ".join(
+                f"[{item['evidence_ref']}] {item['summary']}" for item in findings), findings
+    comparison_topics = {"CASE_COMPARISON", "CASE_EVIDENCE", "RULE_FREQUENCY",
+        "HITL_LOAD", "PRIORITY_DISTRIBUTION", "SCORE_DISTRIBUTION"}
+    if topics & comparison_topics:
+        data = by_tool.get("compare_selected_cases", {})
+        expected_refs = list(data.get("evidence_refs", []))
+        reference_group = context.get("analytical_reference_group")
+        expected_aliases = {ref.removeprefix("CMP-EV-") for ref in expected_refs
+                            if isinstance(ref, str) and ref.startswith("CMP-EV-CASE-")}
+        required_aliases = (set(reference_group.get("case_aliases", []))
+            if isinstance(reference_group, dict) else set(context.get("case_aliases", [])))
+        if (data.get("status") == "AVAILABLE" and len(expected_refs) >= 2
+                and len(expected_refs) == data.get("case_count")
+                and set(expected_refs) <= selected_refs
+                and expected_aliases == required_aliases
+                and set(expected_refs) <= set(catalog)):
+            from fraudguard.investigator_compare import comparison_facts
+            facts = comparison_facts(data)
+            rules = data.get("common_rules", [])
+            rule_frequency = data.get("rule_frequency", [])
+            frequency_by_rule = {item.get("rule_id"): item.get("count")
+                                 for item in rule_frequency if isinstance(item, dict)}
+            common_with_frequency = [f"{rule} ({frequency_by_rule[rule]}/{data['case_count']}, "
+                f"{frequency_by_rule[rule] * 100 / data['case_count']:.1f}%)"
+                for rule in rules if isinstance(frequency_by_rule.get(rule), int)
+                and data.get("case_count", 0) > 0]
+            human = data.get("human_review", {})
+            parts = [f"Comparación de {data['case_count']} casos autorizados."]
+            if topics & {"CASE_COMPARISON", "CASE_EVIDENCE"}:
+                per_case = []
+                for case in data.get("cases", []):
+                    rule_ids = case.get("rules", [])
+                    score = case.get("model_score")
+                    score_text = f"score persistido {score}" if isinstance(score, (int, float)) else "score no disponible"
+                    per_case.append(f"{case.get('case_ref')}: {len(rule_ids)} regla(s) "
+                        f"[{', '.join(rule_ids) if rule_ids else 'ninguna registrada'}], "
+                        f"prioridad {case.get('priority') or 'no disponible'}, {score_text}")
+                parts.append("Por caso: " + "; ".join(per_case) + ".")
+                parts.append(f"Categorías: {data.get('category_distribution', {})}.")
+            if "RULE_FREQUENCY" in topics:
+                frequency = ", ".join(f"{row.get('rule_id')} ({row.get('count')}/{data['case_count']})"
+                    for row in rule_frequency[:10]) or "ninguna regla registrada"
+                parts.append(f"Frecuencia de reglas: {frequency}.")
+            if "SCORE_DISTRIBUTION" in topics:
+                distribution = data.get("score_distribution", {})
+                parts.append("Scores persistidos disponibles en "
+                    f"{distribution.get('available', 0)} casos; mediana {distribution.get('median')}, "
+                    f"mínimo {distribution.get('minimum')}, máximo {distribution.get('maximum')}. "
+                    "No son probabilidades calibradas.")
+            if "PRIORITY_DISTRIBUTION" in topics:
+                parts.append(f"Distribución de prioridades: {data.get('priority_distribution', {})}.")
+            if "HITL_LOAD" in topics:
+                parts.append(f"Revisión humana: {human.get('required', 'no disponible')} casos "
+                    f"({human.get('percentage', 0):.1f}%).")
+            if "CASE_COMPARISON" in topics:
+                parts.append("Reglas comunes: "
+                    f"{', '.join(common_with_frequency or rules) if rules else 'ninguna registrada en todos los casos'}. "
+                    f"Revisión humana: {human.get('required', 'no disponible')} casos "
+                    f"({human.get('percentage', 0):.1f}%). "
+                    "No se infieren relaciones entre clientes ni fraude.")
+            response = " ".join(parts)
+            findings = [_finding_from_catalog(ref, catalog, investigation_id) for ref in expected_refs]
+            if any(item is None for item in findings): return None
+            findings[0]["facts"].update(facts)
+            return "ANSWERED", response[:1200], findings
+    if "NETWORK_RELATIONSHIPS" in topics:
+        data = by_tool.get("get_shared_entities", {})
+        try:
+            shared = SharedEntitiesResult.model_validate(data)
+        except Exception:
+            shared = None
+        observed_network_refs = {ref for item in tool_outputs if item.get("tool") == "get_shared_entities"
+            for ref in item.get("result", {}).get("evidence_refs", [])}
+        if (shared and shared.status == "AVAILABLE" and shared.source_complete and shared.relations
+                and set(shared.evidence_refs) <= set(catalog)
+                and set(shared.evidence_refs) <= observed_network_refs
+                and bool(set(shared.evidence_refs) & selected_refs)
+                and set(shared.evidence_refs) <= {
+                    ref for item in tool_outputs if item.get("tool") == "get_shared_entities"
+                    for ref in item.get("result", {}).get("evidence_refs", [])}):
+            findings = []
+            for relation in shared.relations:
+                related = sorted({item.entity_alias for item in relation.related_entities})
+                refs = sorted({ref for item in relation.related_entities for ref in item.evidence_refs})
+                if not related or not refs or not set(refs) <= set(shared.evidence_refs): return None
+                if any(catalog[ref].get("artifact_alias") != relation.artifact_alias
+                       or catalog[ref].get("artifact_type") != relation.artifact_type for ref in refs):
+                    return None
+                findings.append(InvestigationFinding(evidence_ref=refs[0], source="fraud_network",
+                    summary=f"{relation.artifact_type.lower()} compartido {relation.artifact_alias} "
+                            f"con {len(related)} entidad(es) adicional(es).",
+                    facts={"artifact_type": relation.artifact_type,
+                        "artifact_alias": relation.artifact_alias,
+                        "related_entity_aliases": ",".join(related),
+                        "related_entity_count_for_artifact": len(related),
+                        "related_entity_count_total": shared.related_entity_count,
+                        "device_related_entity_count": shared.device_related_entity_count,
+                        "card_related_entity_count": shared.card_related_entity_count,
+                        "window_days": shared.window_days,
+                        "as_of": shared.as_of.isoformat() if shared.as_of else None,
+                        "supporting_evidence_refs": ",".join(refs),
+                        "interpretation": "relación descriptiva; no concluye fraude"}).model_dump())
+            answer = (f"La evidencia muestra {shared.related_entity_count} entidades adicionales únicas "
+                f"(principal excluido): {shared.device_related_entity_count} por dispositivo y "
+                f"{shared.card_related_entity_count} por tarjeta. Las relaciones compartidas no "
+                "constituyen por sí solas una conclusión de fraude.")
+            return "ANSWERED", answer, findings
+    return None
 
+
+def _normalized_numbers(text: str) -> set[str]:
+    from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+    values = set()
+    for raw in re.findall(r"(?<![A-Za-z])\d+(?:[.,]\d+)?", text):
+        try:
+            number = Decimal(raw.replace(",", "."))
+        except InvalidOperation:
+            continue
+        values.add(str(number.normalize()))
+        values.add(str(number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP).normalize()))
+    return values
 
 async def investigate_case(req: InvestigationRequest | InvestigationCompareRequest | InvestigationUnifiedRequest, user: Principal,
                            audit: AuditLog | None = None) -> InvestigationResponse:
+    from fraudguard.configuration_store import active_configuration, make_engine
+    engine = make_engine(config.DB_URL)
+    try:
+        snapshot = active_configuration(engine)
+    finally:
+        engine.dispose()
+    with runtime_configuration.use(snapshot["payload"], snapshot["version_id"]):
+        return await _investigate_case_with_configuration(req, user, audit)
+
+
+async def _investigate_case_with_configuration(req: InvestigationRequest | InvestigationCompareRequest | InvestigationUnifiedRequest,
+                                                user: Principal, audit: AuditLog | None = None) -> InvestigationResponse:
     if not config.INVESTIGATOR_ENABLED:
         raise InvestigatorDisabled("investigator_disabled")
     if not config.OPENROUTER_API_KEY:
         raise InvestigatorCredentialsMissing("investigator_provider_not_configured")
-    estimated_cost = config.INVESTIGATOR_MAX_LOGICAL_CALLS * (
-        config.INVESTIGATOR_MAX_INPUT_BYTES_UTF8 * config.OPENROUTER_MAX_PROMPT_PRICE
-        + config.INVESTIGATOR_MAX_OUTPUT_TOKENS * config.OPENROUTER_MAX_COMPLETION_PRICE) / 1_000_000
-    if (estimated_cost > config.INVESTIGATOR_MAX_COST_USD
-            or estimated_cost > config.INVESTIGATOR_MAX_COST_PER_RUN_USD):
+    max_cost = runtime_configuration.get("investigator.max_cost_usd", config.INVESTIGATOR_MAX_COST_USD)
+    estimated_cost = min(runtime_configuration.get("investigator.max_logical_calls", config.INVESTIGATOR_MAX_LOGICAL_CALLS), 6) * (
+        runtime_configuration.get("investigator.max_input_bytes", config.INVESTIGATOR_MAX_INPUT_BYTES_UTF8)
+        * runtime_configuration.get("prices.prompt_usd_per_million", config.OPENROUTER_MAX_PROMPT_PRICE)
+        + runtime_configuration.get("investigator.max_output_tokens", config.INVESTIGATOR_MAX_OUTPUT_TOKENS)
+        * runtime_configuration.get("prices.completion_usd_per_million", config.OPENROUTER_MAX_COMPLETION_PRICE)) / 1_000_000
+    if estimated_cost > max_cost:
         raise InvestigatorBudgetExceeded("investigator_cost_preflight_exceeded")
     audit = audit or AuditLog()
     full_run_mode = isinstance(req, InvestigationUnifiedRequest) and req.all_cases
     unified_mode = isinstance(req, InvestigationUnifiedRequest)
     compare_mode = isinstance(req, InvestigationCompareRequest) or (
         unified_mode and not req.all_cases and len(req.case_refs) > 1)
-    if full_run_mode:
-        case_refs = []
-        context, case_alias, catalog = build_execution_context(audit, req.run_id, req.exclude_case_refs)
-    elif unified_mode and len(req.case_refs) == 1:
-        case_refs = list(req.case_refs)
-        context, case_alias, catalog = build_case_context(audit, req.run_id, case_refs[0])
-    elif compare_mode:
-        case_refs = list(req.case_refs)
-        context, case_alias, catalog = build_compare_case_context(audit, req.run_id, case_refs)
-    else:
-        case_refs = [req.case_ref]
-        context, case_alias, catalog = build_case_context(audit, req.run_id, req.case_ref)
-    engine = make_engine(config.DB_URL)
-    if not schema_available(engine):
-        engine.dispose()
-        raise InvestigatorSchemaUnavailable("investigator_schema_unavailable")
     investigation_id = uuid.uuid4().hex
+    set_investigation_id(investigation_id)
+    with measure_performance("context_build"):
+        if full_run_mode:
+            case_refs = []
+            context, case_alias, catalog = build_execution_context(audit, req.run_id, req.exclude_case_refs)
+        elif unified_mode and len(req.case_refs) == 1:
+            case_refs = list(req.case_refs)
+            context, case_alias, catalog = build_case_context(audit, req.run_id, case_refs[0])
+        elif compare_mode:
+            case_refs = list(req.case_refs)
+            context, case_alias, catalog = build_compare_case_context(audit, req.run_id, case_refs)
+        else:
+            case_refs = [req.case_ref]
+            context, case_alias, catalog = build_case_context(audit, req.run_id, req.case_ref)
+    with measure_performance("database_connect_and_schema_check"):
+        engine = make_engine(config.DB_URL)
+        if not schema_available(engine):
+            engine.dispose()
+            raise InvestigatorSchemaUnavailable("investigator_schema_unavailable")
+    resolution_run_id = getattr(req, "resolution_run_id", None)
+    context["operational_run_id"] = req.run_id
+    context["resolution_run_id"] = resolution_run_id
+    if resolution_run_id:
+        # Resolution context is opt-in, owner-scoped and must describe the same operational run.
+        from fraudguard.resolution_store import get_run as get_resolution_run, list_recommendations
+        resolution_run = get_resolution_run(engine, resolution_run_id)
+        if (resolution_run is None or resolution_run.operational_run_id != req.run_id
+                or (user.role != "administrador" and resolution_run.owner_ref != user.subject)):
+            engine.dispose()
+            raise InvestigatorScopeNotFound("resolution_context_not_authorized")
+        recs, _ = list_recommendations(engine, resolution_run_id, action=None, limit=10000, offset=0)
+        scoped_aliases = set(context.get("case_aliases", [case_alias]))
+        if full_run_mode:
+            scoped_aliases = {row.get("case_ref") for row in context.get("case_records", [])}
+        def resolution_tool_view(item):
+            def evidence_view(evidence):
+                return {key: evidence.get(key) for key in ("evidence_ref", "source", "summary", "case_ref",
+                    "observed_at", "window", "metrics", "limitations", "provenance", "component_version")}
+            row = item.model_dump(mode="json", exclude={"recommendation_id", "operational_run_id", "trace_id"})
+            row["favorable_evidence"] = [evidence_view(x) for x in row.get("favorable_evidence", [])]
+            row["contradictory_evidence"] = [evidence_view(x) for x in row.get("contradictory_evidence", [])]
+            return row
+        scoped_recommendations = [resolution_tool_view(item) for item in recs
+                                  if item.case_ref in scoped_aliases]
+        resolution_evidence_by_case, resolution_evidence_catalog = _resolution_evidence_context(
+            scoped_recommendations)
+        resolution_namespace = hashlib.sha256(resolution_run_id.encode("ascii")).hexdigest()[:10].upper()
+        resolution_refs = {item["case_ref"]: f"RES-EV-{resolution_namespace}-{item['case_ref']}"
+                           for item in scoped_recommendations}
+        context["resolution_run_id"] = resolution_run_id
+        context["resolution_recommendations"] = scoped_recommendations
+        context["resolution_case_scope"] = sorted(scoped_aliases)
+        context["resolution_evidence_by_case"] = resolution_evidence_by_case
+        catalog.update(resolution_evidence_catalog)
+        resolution_groups = getattr(req, "resolution_groups", None)
+        if resolution_groups is not None:
+            group_a, group_b = set(resolution_groups.group_a), set(resolution_groups.group_b)
+            if not group_a | group_b <= scoped_aliases or group_a & group_b:
+                engine.dispose()
+                raise InvestigatorScopeNotFound("resolution_group_selection_not_authorized")
+            context["resolution_groups"] = {"group_a": sorted(group_a), "group_b": sorted(group_b)}
+        context["resolution_scope_case_count"] = len(scoped_aliases)
+        context["resolution_ref_by_case"] = resolution_refs
+        context["resolution_run_evidence_ref"] = f"RES-EV-{resolution_namespace}-RUN"
+        from collections import Counter
+        from statistics import median
+        resolution_actions = Counter(item.get("action") for item in scoped_recommendations)
+        resolution_origins = Counter(item.get("recommendation_origin") for item in scoped_recommendations)
+        resolution_validation = Counter(item.get("proposal_validation_status") for item in scoped_recommendations)
+        resolution_rules = Counter()
+        resolution_categories = Counter()
+        resolution_priorities = Counter()
+        resolution_hitl = Counter()
+        resolution_scores: dict[str, list[float]] = {key: [] for key in (
+            "CLOSURE_CANDIDATE", "CONTINUE_INVESTIGATION", "PRIORITY_ESCALATION", "ABSTAIN")}
+        for item in scoped_recommendations:
+            metrics = {key: value for evidence in [*item.get("favorable_evidence", []),
+                *item.get("contradictory_evidence", [])] for key, value in evidence.get("metrics", {}).items()}
+            if metrics.get("category") is not None: resolution_categories[str(metrics["category"])] += 1
+            if metrics.get("priority") is not None: resolution_priorities[str(metrics["priority"])] += 1
+            if metrics.get("human_review_required") is not None:
+                resolution_hitl["required" if metrics["human_review_required"] else "not_required"] += 1
+            value = metrics.get("model_score")
+            if isinstance(value, (int, float)): resolution_scores[item["action"]].append(float(value))
+            resolution_rules.update({evidence.get("metrics", {}).get("rule_id")
+                for evidence in [*item.get("favorable_evidence", []), *item.get("contradictory_evidence", [])]
+                if evidence.get("source") == "operational_rules" and evidence.get("metrics", {}).get("rule_id")})
+        resolution_catalog = {"source": "investigator_analytics",
+            "summary": "Resumen autorizado de ejecución experimental Fraud Resolution; requiere confirmación humana.",
+            "status": resolution_run.status, "policy_version": resolution_run.policy_version,
+            "shadow_mode": True, "case_count": len(scoped_aliases),
+            "recommendation_count": len(scoped_recommendations),
+            "deterministic_coverage": sum(item.get("deterministic_action") is not None for item in scoped_recommendations),
+            "generative_coverage": sum(item.get("recommendation_origin") != "DETERMINISTIC_ONLY"
+                                        for item in scoped_recommendations)}
+        for action in ("CLOSURE_CANDIDATE", "CONTINUE_INVESTIGATION", "PRIORITY_ESCALATION", "ABSTAIN"):
+            resolution_catalog[f"action_{action.lower()}_count"] = resolution_actions[action]
+            values = resolution_scores[action]
+            resolution_catalog[f"model_score_{action.lower()}_available"] = len(values)
+            resolution_catalog[f"model_score_{action.lower()}_median"] = median(values) if values else None
+        for index, (rule, count) in enumerate(sorted(resolution_rules.items()), start=1):
+            if index > 20: break
+            resolution_catalog[f"rule_{index:02d}_id"] = rule
+            resolution_catalog[f"rule_{index:02d}_case_count"] = count
+        resolution_catalog["category_distribution_json"] = json.dumps(resolution_categories, ensure_ascii=False, sort_keys=True)
+        resolution_catalog["priority_distribution_json"] = json.dumps(resolution_priorities, ensure_ascii=False, sort_keys=True)
+        resolution_catalog["human_review_distribution_json"] = json.dumps(resolution_hitl, ensure_ascii=False, sort_keys=True)
+        resolution_catalog["proposal_validation_json"] = json.dumps(resolution_validation, ensure_ascii=False, sort_keys=True)
+        resolution_catalog["recommendation_origin_json"] = json.dumps(resolution_origins, ensure_ascii=False, sort_keys=True)
+        catalog[context["resolution_run_evidence_ref"]] = {"source": "investigator_analytics",
+            **resolution_catalog}
+        for item in scoped_recommendations:
+            ref = resolution_refs[item["case_ref"]]
+            metrics = {key: value for evidence in [*item.get("favorable_evidence", []),
+                *item.get("contradictory_evidence", [])] for key, value in evidence.get("metrics", {}).items()}
+            catalog[ref] = {"source": "investigator_analytics",
+                "summary": "Recomendación experimental de Resolution asociada al alias autorizado.",
+                "case_ref": item["case_ref"], "action": item["action"],
+                "operational_category": item.get("operational_category"),
+                "deterministic_action": item.get("deterministic_action"),
+                "generative_proposed_action": item.get("generative_proposed_action"),
+                "recommendation_origin": item.get("recommendation_origin"),
+                "proposal_validation_status": item.get("proposal_validation_status"),
+                "operational_priority": metrics.get("priority"), "model_score": metrics.get("model_score"),
+                "rule_score": metrics.get("rule_score"), "human_review_required": metrics.get("human_review_required"),
+                "fact_count": len(item.get("facts", [])), "contradictory_evidence_count": len(item.get("contradictory_evidence", [])),
+                "information_limitation_count": len(item.get("information_limitations", [])),
+                "human_review_still_required": True, "shadow_mode": True}
+        context["resolution_run_summary"] = {"status": resolution_run.status,
+            "eligible_cases": resolution_run.eligible_cases, "processed_cases": resolution_run.processed_cases,
+            "error_count": resolution_run.error_count, "policy_version": resolution_run.policy_version,
+            "policy_profile": resolution_run.policy_snapshot.profile if resolution_run.policy_snapshot else None,
+            "performance_metrics": resolution_run.performance_metrics}
+        context["tools"]["get_resolution_summary"] = {"status": "AVAILABLE"}
+        context["tools"]["get_resolution_candidates"] = {"status": "AVAILABLE"}
+        context["tools"]["explain_resolution"] = {"status": "AVAILABLE"}
+        context["tools"]["get_resolution_blockers"] = {"status": "AVAILABLE"}
+        context["tools"]["get_resolution_distribution"] = {"status": "AVAILABLE"}
+        context["tools"]["compare_resolution_groups"] = {"status": "AVAILABLE"}
+        context["tools"]["get_resolution_generative_impact"] = {"status": "AVAILABLE"}
+        context["tools"]["get_resolution_performance"] = {"status": "AVAILABLE"}
+        # Policy simulation uses the same authorized run and is read-only; compute once before MCP.
+        from fraudguard.resolution_analytics import policy_comparison
+        try:
+            comparison = policy_comparison(engine, resolution_run, compact=False)
+            profiles = comparison.get("profiles", {})
+            actions = ("CLOSURE_CANDIDATE", "CONTINUE_INVESTIGATION", "PRIORITY_ESCALATION", "ABSTAIN")
+            scope_cases = set(scoped_aliases)
+            compact_profiles = {}
+            for profile, value in profiles.items():
+                scoped_decisions = {case: action for case, action in value.get("decisions", {}).items()
+                                    if case in scope_cases}
+                scoped_blockers = {case: codes for case, codes in value.get("closure_blockers_by_case", {}).items()
+                                   if case in scope_cases}
+                compact_profiles[profile] = {
+                    "decision_reason_counts": {reason: sum(value.get("decision_reasons", {}).get(case) == reason
+                        for case in scope_cases) for reason in sorted(set(value.get("decision_reasons", {}).values()))},
+                    "closure_blocker_counts": {code: sum(code in codes for codes in scoped_blockers.values())
+                        for code in sorted({code for codes in scoped_blockers.values() for code in codes})},
+                    "scoped_case_count": len(scoped_decisions),
+                    "counts": {action: sum(item == action for item in scoped_decisions.values()) for action in actions},
+                    "changed_cases_count": sum(case in scope_cases for case in value.get("changed_vs_first_profile", {})),
+                    "changed_cases_examples": [(case, change) for case, change in value.get(
+                        "changed_vs_first_profile", {}).items() if case in scope_cases][:20],
+                    "human_confirmation_still_required": len(scoped_decisions)}
+            transitions = {}
+            if profiles:
+                baseline_name = next(iter(profiles))
+                baseline = {case: action for case, action in profiles[baseline_name].get("decisions", {}).items()
+                            if case in scope_cases}
+                for profile, value in profiles.items():
+                    transitions[profile] = {f"{source}->{target}": sum(
+                        old == source and value.get("decisions", {}).get(case) == target
+                        for case, old in baseline.items()) for source in actions for target in actions
+                        if any(old == source and value.get("decisions", {}).get(case) == target
+                               for case, old in baseline.items())}
+            context["resolution_policy_comparison"] = {"status": "AVAILABLE",
+                "case_count": comparison.get("case_count"), "profiles": compact_profiles,
+                "transition_matrix": transitions, "deterministic_only": True,
+                "interpretation": comparison.get("interpretation")}
+        except (ValueError, KeyError):
+            context["resolution_policy_comparison"] = {"status": "UNAVAILABLE",
+                "reason": "authorized_snapshot_not_reconstructable"}
     audit_store = InvestigatorAuditStore(engine)
     try:
-        session_state = audit_store.reserve_session_budget(config.INVESTIGATOR_SESSION_ID,
-            config.INVESTIGATOR_SESSION_BUDGET_USD, investigation_id,
-            config.INVESTIGATOR_MAX_COST_PER_RUN_USD)
+        with measure_performance("budget_reservation"):
+            session_state = audit_store.reserve_session_budget(config.INVESTIGATOR_SESSION_ID,
+                config.INVESTIGATOR_SESSION_BUDGET_USD, investigation_id, max_cost)
     except ValueError as exc:
         engine.dispose()
         reason = str(exc) if str(exc).startswith("investigator_session_") else "investigator_budget_rejected"
         raise InvestigatorBudgetExceeded(reason) from exc
     digest = lambda value: hmac.new((config.HASH_SALT or investigation_id).encode(),
                                     str(value).encode(), hashlib.sha256).hexdigest()[:32]
-    investigator = Investigator(planner=OpenRouterToolPlanner(config.INVESTIGATOR_MODEL),
+    analyst_ref = digest(user.subject)
+    groups_binding = ""
+    resolution_groups = getattr(req, "resolution_groups", None)
+    if resolution_groups is not None:
+        groups_binding = json.dumps({"group_a": sorted(resolution_groups.group_a),
+            "group_b": sorted(resolution_groups.group_b)}, sort_keys=True, separators=(",", ":"))
+    case_scope_ref = digest(f"{req.run_id}:{','.join(case_refs) if case_refs else 'FULL_RUN'}:{resolution_run_id or ''}:{groups_binding}")
+    from fraudguard.investigator_conversation import (new_conversation_id,
+        bounded_history, issue_continuity_token, scope_fingerprint, verify_continuity_token)
+    from fraudguard.investigator_context import (AnalyticalContext, context_digest,
+        conversation_ref as analytical_conversation_ref, derive_analytical_groups,
+        empty_context, resolve_referent)
+    supplied_history = [item.model_dump() for item in getattr(req, "conversation", [])]
+    conversation_id = getattr(req, "conversation_id", None) or new_conversation_id()
+    turn_count = 0
+    state_ref = analytical_conversation_ref(conversation_id)
+    analytical_state = empty_context()
+    prior_state_digest = context_digest(analytical_state)
+    referent_resolution = {"status": "none", "group": None}
+    try:
+        with measure_performance("continuity_validation"):
+            scope_refs = [*case_refs, *([f"RESOLUTION-{resolution_run_id}"] if resolution_run_id else [])]
+            analyst_scope, scope_hash = scope_fingerprint(req.run_id, scope_refs,
+                all_cases=full_run_mode,
+                excluded=list(getattr(req, "exclude_case_refs", [])), analyst_subject=user.subject)
+            if getattr(req, "continuity_token", None):
+                persisted_state = audit_store.load_analytical_context(
+                    state_ref, analyst_ref, scope_hash)
+                if persisted_state is not None:
+                    analytical_state = persisted_state["state"]
+                    prior_state_digest = persisted_state["digest"]
+                turn_count = verify_continuity_token(req.continuity_token,
+                    conversation_id=conversation_id, analyst=analyst_scope, scope=scope_hash,
+                    history=supplied_history, analytical_context_digest=prior_state_digest)
+                # Rehydrate references only from the same canonical bounded
+                # transcript whose digest was verified by the token.
+                signed_history = bounded_history(supplied_history)
+                historical_refs = sorted({ref for item in signed_history
+                    for ref in item.get("evidence_refs", []) if isinstance(ref, str)})
+                missing_refs = [ref for ref in historical_refs if ref not in catalog]
+                recovered: dict[str, dict] = {}
+                if missing_refs:
+                    recovered = audit_store.load_authorized_historical_findings(
+                        analyst_ref, case_scope_ref, missing_refs)
+                    if set(missing_refs) != set(recovered):
+                        raise ValueError("conversation_evidence_scope_mismatch")
+                    catalog.update(recovered)
+                context["historical_evidence_refs"] = sorted(recovered)
+            elif supplied_history or getattr(req, "conversation_id", None):
+                raise ValueError("conversation_context_signature_required")
+            if turn_count >= 12:
+                raise ValueError("conversation_turn_limit_exceeded")
+            authorized_aliases = ({row.get("case_ref") for row in context.get("case_records", [])
+                                   if isinstance(row, dict)} if full_run_mode else set(case_refs))
+            referent_resolution = resolve_referent(req.question, analytical_state,
+                scope_ref=scope_hash, authorized_aliases=authorized_aliases,
+                previous_turn=turn_count)
+            context["conversation_analytical_context"] = analytical_state
+            context["referent_resolution"] = {"status": referent_resolution["status"]}
+            if referent_resolution.get("group") is not None:
+                context["analytical_reference_group"] = referent_resolution["group"]
+    except ValueError as exc:
+        _log_delivery_failure("continuity_validation", exc, investigation_id)
+        try:
+            audit_store.settle_session_budget(investigation_id, None, 0)
+        finally:
+            engine.dispose()
+        if "turn_limit" in str(exc):
+            raise InvestigatorConversationContextInvalid("conversation_turn_limit_exceeded") from exc
+        raise InvestigatorConversationContextInvalid("conversation_context_invalid") from exc
+    investigator = Investigator(planner=OpenRouterToolPlanner(
+                                runtime_configuration.get("models.investigator", config.INVESTIGATOR_MODEL)),
                                 audit=audit_store)
     result = None
+    delivery_stage = "investigator_execution"
     try:
-        result = await investigator.investigate(question=req.question, context=context, role=user.role,
-            analyst_ref=digest(user.subject), case_scope_ref=digest(
-                f"{req.run_id}:{','.join(case_refs) if case_refs else 'FULL_RUN'}"),
-            investigation_id=investigation_id)
-        rendered_status, response_text, findings = render_investigation_result(
-            result, context, catalog, question=req.question)
+        context["evidence_catalog"] = catalog
+        with measure_performance("investigator_execution"):
+            result = await investigator.investigate(question=req.question, context=context, role=user.role,
+                analyst_ref=analyst_ref, case_scope_ref=case_scope_ref,
+                investigation_id=investigation_id, conversation=supplied_history)
+        delivery_stage = "intent_observability"
+        with observabilidad.span("investigator_intent", observabilidad.activo(),
+                investigation_id=investigation_id, intent=result.get("intent"),
+                topic_count=len(result.get("topics", []))) as intent_span:
+            observabilidad.salidas(intent_span, intent=result.get("intent"),
+                topic_count=len(result.get("topics", [])), has_prior_context=bool(supplied_history))
+        delivery_stage = "evidence_render"
+        with observabilidad.span("investigator_evidence_validation", observabilidad.activo(),
+                investigation_id=investigation_id, intent=result.get("intent")) as evidence_span:
+            with measure_performance("evidence_render_and_validation"):
+                rendered_status, response_text, findings = render_investigation_result(
+                    result, context, catalog, question=req.question)
+            if rendered_status not in {"ANSWERED", "PARTIAL"} and result.get("fallback_cause") == "none":
+                result["fallback_cause"] = "evidence_insufficient"
+            observabilidad.salidas(evidence_span, status=rendered_status,
+                selected_refs=len(result.get("findings", [])), rendered_findings=len(findings))
+        with observabilidad.span("investigator_context_resolution", observabilidad.activo(),
+                investigation_id=investigation_id) as context_span:
+            group = referent_resolution.get("group") or {}
+            observabilidad.salidas(context_span,
+                referent_status=referent_resolution["status"],
+                group_id=group.get("group_id"), group_case_count=len(group.get("case_aliases", [])),
+                source_turn=group.get("source_turn"),
+                selected_tool=(result.get("consulted_tools", [{}])[-1].get("tool")
+                    if result.get("consulted_tools") else None),
+                parse_status=result.get("synthesis_parse_status", "not_attempted"),
+                finish_reason=result.get("finish_reason"),
+                fallback_cause=result.get("fallback_cause", "none"))
+        delivery_stage = "response_observability"
+        with observabilidad.span("investigator_response_validation", observabilidad.activo(),
+                investigation_id=investigation_id, intent=result.get("intent")) as response_span:
+            observabilidad.salidas(response_span, status=rendered_status,
+                response_mode=result.get("response_mode", "DETERMINISTIC_VERIFIED"),
+                has_claims=bool(result.get("claims")))
         audit_store = investigator.audit
-        response_mode = ("DETERMINISTIC_VERIFIED" if rendered_status in {"ANSWERED", "PARTIAL"}
-                         else "INSUFFICIENT")
+        response_mode = ("CONVERSATIONAL" if rendered_status == "CONVERSATIONAL" else
+                         "OUT_OF_SCOPE" if rendered_status == "OUT_OF_SCOPE" else
+                         "UNAUTHORIZED_ACTION" if rendered_status == "UNAUTHORIZED_ACTION" else
+                         "CLARIFICATION" if rendered_status == "CLARIFICATION" else
+                         result.get("rendered_response_mode", result.get("response_mode", "DETERMINISTIC_VERIFIED"))
+                         if rendered_status in {"ANSWERED", "PARTIAL"} else "INSUFFICIENT")
         if rendered_status in {"ANSWERED", "PARTIAL"}:
-            audit_store.persist_findings(investigation_id, findings)
-        audit_store.update_rendered_result(investigation_id, rendered_status, response_mode)
+            delivery_stage = "persist_findings"
+            with measure_performance("postgres_persist_findings"):
+                audit_store.persist_findings(investigation_id, findings)
+        delivery_stage = "persist_rendered_status"
+        with measure_performance("postgres_persist_rendered_status"):
+            audit_store.update_rendered_result(investigation_id, rendered_status, response_mode)
         budget = result.get("budget", {})
-        session_state = audit_store.settle_session_budget(investigation_id,
-            budget.get("cost_actual_usd"), int(budget.get("http_requests", 0)))
-    except Exception:
+        delivery_stage = "settle_budget"
+        with measure_performance("budget_reconciliation"):
+            session_state = audit_store.settle_session_budget(investigation_id,
+                budget.get("cost_actual_usd"), int(budget.get("http_requests", 0)))
+    except Exception as exc:
+        _log_delivery_failure(delivery_stage, exc, investigation_id)
         # Release only when no HTTP request was emitted; unknown spend is charged at the reservation cap.
         try:
             emitted, reported_cost = audit_store.http_request_summary(investigation_id)
@@ -849,31 +1658,98 @@ async def investigate_case(req: InvestigationRequest | InvestigationCompareReque
     finally:
         engine.dispose()
     availability = context["tools"].get("get_data_availability", {})
-    data_gaps = ([name for name, state in (("fraud_dna_unavailable", availability.get("fraud_dna")),
+    no_data_intents = {"CONVERSATIONAL", "OUT_OF_SCOPE", "UNAUTHORIZED_ACTION", "CLARIFICATION"}
+    data_gaps = ([] if result.get("intent") in no_data_intents else
+                 [name for name, state in (("fraud_dna_unavailable", availability.get("fraud_dna")),
                                            ("fraud_network_unavailable", availability.get("fraud_network")),
                                            ("fraud_memory_unavailable", availability.get("fraud_memory")))
                   if state != "AVAILABLE"] if not compare_mode and not full_run_mode else
                  ([f"missing_{field}" for field in context["comparison"].get("missing_fields", [])]
                   if compare_mode else [f"missing_{field}" for field in context["execution_summary"].get("missing_fields", {})]))
     response_limitations = list(result.get("limitations", []))
+    response_limitations.extend(result.get("synthesis_limitations", []))
     if compare_mode:
         response_limitations.extend(context["comparison"].get("limitations", []))
     if full_run_mode:
         response_limitations.extend(context["execution_summary"].get("limitations", []))
-    return InvestigationResponse(
-        investigation_id=result["investigation_id"], case_ref=case_alias,
-        mode="FULL_RUN" if full_run_mode else ("COMPARE_CASES" if compare_mode else "SINGLE_CASE"),
-        case_refs=case_refs,
-        status=rendered_status,
-        response_mode=response_mode,
-        response=response_text, tools_used=list(dict.fromkeys(
-            item.get("tool") for item in result.get("consulted_tools", []) if item.get("tool"))),
-        findings=findings,
-        data_gaps=data_gaps,
-        limitations=(list(dict.fromkeys(response_limitations)) or
-                     (["no_sufficient_verified_rendered_evidence"] if rendered_status != "ANSWERED" else [])),
-        budget={**result["budget"],
-            "deadline_seconds": config.INVESTIGATOR_DEADLINE_SECONDS, **session_state})
+    current_refs = [finding.get("evidence_ref") for finding in findings
+                    if isinstance(finding, dict) and isinstance(finding.get("evidence_ref"), str)]
+    source_turn = turn_count + 1
+    new_groups = derive_analytical_groups(result=result, rendered_findings=findings,
+        context=context, parent_scope_ref=scope_hash, source_turn=source_turn)
+    prior_context = AnalyticalContext.model_validate(analytical_state)
+    all_groups = [group.model_dump(mode="json") for group in prior_context.groups]
+    all_groups = [*all_groups, *new_groups][-8:]
+    active_group_id = prior_context.active_group_id
+    if len(new_groups) == 1:
+        active_group_id = new_groups[0]["group_id"]
+    elif len(new_groups) > 1:
+        specific = [group for group in new_groups if all(
+            set(group["case_aliases"]) < set(other["case_aliases"])
+            for other in new_groups if other["group_id"] != group["group_id"])]
+        active_group_id = specific[0]["group_id"] if len(specific) == 1 else None
+    if active_group_id not in {group["group_id"] for group in all_groups}:
+        active_group_id = None
+    next_state = AnalyticalContext(version=1, turn_count=source_turn,
+        groups=all_groups, active_group_id=active_group_id).model_dump(mode="json")
+    try:
+        with measure_performance("analytical_context_persist"):
+            state_record = audit_store.append_analytical_context(state_ref, analyst_ref,
+                scope_hash, next_state, prior_state_digest, investigation_id)
+            audit_store.record_context_event(investigation_id,
+                referent_status=referent_resolution["status"],
+                group_id=(referent_resolution.get("group") or {}).get("group_id"),
+                group_case_count=(len((referent_resolution.get("group") or {}).get("case_aliases", []))
+                    if referent_resolution.get("group") else None),
+                source_turn=(referent_resolution.get("group") or {}).get("source_turn"),
+                selected_tool=(result.get("consulted_tools", [{}])[-1].get("tool")
+                    if result.get("consulted_tools") else None),
+                parse_status=result.get("synthesis_parse_status", "not_attempted"),
+                finish_reason=result.get("finish_reason"),
+                fallback_cause=result.get("fallback_cause", "none"))
+    except Exception as exc:
+        _log_delivery_failure("analytical_context_persist", exc, investigation_id)
+        raise InvestigatorConversationContextInvalid("conversation_context_invalid") from exc
+    transcript = [*supplied_history,
+        {"role": "user", "content": req.question[:1200],
+         "evidence_refs": []},
+        {"role": "assistant", "content": response_text[:1200],
+         "evidence_refs": current_refs[:20]}]
+    try:
+        with measure_performance("continuity_token_generation"):
+            next_token = issue_continuity_token(conversation_id=conversation_id,
+                analyst=analyst_scope, scope=scope_hash, history=transcript[-10:], turn_count=turn_count + 1,
+                analytical_context_digest=state_record["digest"])
+    except Exception as exc:
+        _log_delivery_failure("continuity_token", exc, investigation_id)
+        raise
+    intent = result.get("intent", "ANALYSIS")
+    try:
+        with measure_performance("response_model_validation"):
+            response = InvestigationResponse(
+            investigation_id=result["investigation_id"], case_ref=case_alias,
+            mode="FULL_RUN" if full_run_mode else ("COMPARE_CASES" if compare_mode else "SINGLE_CASE"),
+            case_refs=case_refs,
+            status=rendered_status,
+            response_mode=response_mode,
+            intent=intent,
+            response=response_text, tools_used=list(dict.fromkeys(
+                item.get("tool") for item in result.get("consulted_tools", []) if item.get("tool"))),
+            findings=findings,
+            claims=result.get("validated_claims", []),
+            data_gaps=data_gaps,
+            limitations=(list(dict.fromkeys(response_limitations)) or
+                         (["no_sufficient_verified_rendered_evidence"] if rendered_status != "ANSWERED" else [])),
+            budget={**result["budget"],
+                "deadline_seconds": runtime_configuration.get("investigator.deadline_seconds", config.INVESTIGATOR_DEADLINE_SECONDS), **session_state},
+                conversation_id=conversation_id, continuity_token=next_token)
+        collector = current_performance()
+        if collector is not None:
+            collector.mark("response_model_ready")
+        return response
+    except Exception as exc:
+        _log_delivery_failure("response_schema", exc, investigation_id)
+        raise
 
 
 def case_availability(run_id: str, case_ref: str, user: Principal,

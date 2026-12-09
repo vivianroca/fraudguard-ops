@@ -29,6 +29,20 @@ La guía reproducible y los puertos están en `README.md`. El entorno completo u
 demo frontend aislado usa `docs/frontend.md` y `docker-compose.f16-demo.yaml`. El demo está separado
 por nombre de proyecto y volúmenes. Nunca detener, recrear ni eliminar volúmenes de otros proyectos.
 
+## Arranque reproducible desde cero
+
+- Seguir `README.md` en la rama `main`; generar `.env` con `python3 scripts/prepare_environment.py`.
+- El generador crea secretos aleatorios con permisos `0600`, deja `FRAUDGUARD_LLM=off` y no sobrescribe
+  archivos existentes. Mantener `.env` sin seguimiento.
+- Para la demo frontend aislada, seguir `docs/frontend.md` y ejecutar
+  `python3 scripts/prepare_f16_demo.py`; usa su propio Compose y volúmenes.
+- Validar el dataset unificado con el comando de README bajo `--network none`. No abrir
+  `evaluation_reserved/ground_truth.csv` hasta cerrar las recomendaciones.
+- `bootstrap` registra HGB solo si existe un modelo entrenado preparado. La demo sintética usa scores
+  fixture; no presentarlos como predicciones de HistGradientBoosting.
+- Backend: contenedor Docker sin red, `FRAUDGUARD_LLM=off`, key vacía, secretos sintéticos y DB temporal.
+  Frontend: `cd frontend && npm ci && npm run build`.
+
 ## Comprobaciones offline
 
 - Backend: ejecutar pytest dentro de una imagen sin red, con `FRAUDGUARD_LLM=off`, clave API vacía,
@@ -46,4 +60,5 @@ por nombre de proyecto y volúmenes. Nunca detener, recrear ni eliminar volúmen
 - Documentar resultados fallidos, parciales y limitaciones; no convertirlos en éxitos por mocks.
 - Mantener `informes/` local e ignorada. Los documentos académicos publicables se curan en `docs/`.
 - No hacer commits, push, merge, migraciones a bases activas ni cambios de visibilidad salvo que la
-  instrucción de la fase los autorice explícitamente.
+  instrucción de la fase los autorice explícitamente. Excluir `.env*` (salvo `.env.example`), `informes/`,
+  dumps, transcripciones sin sanitizar y material sensible de Git.

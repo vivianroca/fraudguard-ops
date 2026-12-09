@@ -40,3 +40,6 @@ informes/
 frontend/node_modules/
 frontend/dist/
 frontend/tsconfig.tsbuildinfo
+docs/fraudguard-presentation/.quarto/
+docs/fraudguard-presentation/_output/
+docs/fraudguard-presentation/_quarto_internal_scss_error.scss

@@ -1,8 +1,10 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 COPY . .
+ARG VITE_API_DOCS_URL=http://127.0.0.1:8001/docs
+ENV VITE_API_DOCS_URL=${VITE_API_DOCS_URL}
 RUN npm run build
 
 FROM nginx:1.29-alpine

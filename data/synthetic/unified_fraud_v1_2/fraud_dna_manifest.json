@@ -1,0 +1,23 @@
+{
+  "source_id": "unified-fraud-20261207",
+  "source_version": "unified-v1.2-600d",
+  "provenance": "synthetic_generator_v1",
+  "selection_policy": "all_events",
+  "event_stream_complete": true,
+  "coverage_start_at": "2025-04-01T00:00:00Z",
+  "coverage_end_at": "2026-11-22T00:00:00Z",
+  "timezone": "UTC",
+  "identifier_namespace": "synthetic_fraud_dna",
+  "pseudonymization_version": "synthetic_sha256_v1",
+  "key_version": "synthetic-seed-v1-20261207",
+  "generated_seed": 20261207,
+  "declared_event_count": 47559,
+  "declared_entity_count": 250,
+  "ground_truth_separate": true,
+  "coverage_days": 600.0,
+  "observed_start_at": "2025-04-01T00:10:27Z",
+  "observed_end_at": "2026-11-21T23:56:31Z",
+  "generator_version": "unified-1.2",
+  "events_file": "events.csv",
+  "targets_file": null
+}

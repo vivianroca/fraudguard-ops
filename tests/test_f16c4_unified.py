@@ -83,9 +83,9 @@ def test_compare_question_can_be_answered_from_tool_after_unstructured_planner_f
     catalog = {f"CMP-EV-{row['case_ref']}": {"source": "case", "summary": row["case_ref"],
         "case_ref": row["case_ref"]} for row in records}
     catalog["CMP-EV-CASE-0001"].update(comparison_facts(comparison))
-    result = {"status": "INSUFFICIENT", "limitations": ["planning_budget_exhausted",
-        "unstructured_final_response"], "consulted_tools": [{"tool": "compare_selected_cases",
-        "result": comparison}]}
+    result = {"status": "EVIDENCE_BACKED", "intent": "COMPARISON", "topics": ["CASE_COMPARISON"],
+        "findings": [f"CMP-EV-{alias}" for alias in aliases], "limitations": [],
+        "consulted_tools": [{"tool": "compare_selected_cases", "result": comparison}]}
     status, answer, findings = render_investigation_result(result, {"case_aliases": aliases}, catalog,
         question="¿Qué patrones tienen en común estos cinco casos y qué diferencias relevantes hay entre ellos?")
     assert status == "ANSWERED"
@@ -123,7 +123,8 @@ def test_rule_renderer_answers_from_consulted_evidence_and_rule_catalog():
         refs[1]: {"source": "case", "summary": "Sin historial", "rule": "R07",
                   "meaning": "Cliente sin historial", "value": "0 días"},
     }
-    result = {"status": "INSUFFICIENT", "limitations": ["insufficient_verified_evidence"],
+    result = {"status": "EVIDENCE_BACKED", "intent": "ANALYSIS", "topics": ["CASE_EVIDENCE"],
+        "findings": refs, "limitations": [],
         "consulted_tools": [{"tool": "get_case_evidence", "result": {
             "status": "AVAILABLE", "evidence_refs": refs}}]}
     status, response, findings = render_investigation_result(result, {}, catalog,
@@ -136,16 +137,15 @@ def test_rule_renderer_answers_from_consulted_evidence_and_rule_catalog():
 
 def test_rule_renderer_uses_local_evidence_after_unstructured_planner_final():
     from fraudguard.investigator_service import render_investigation_result
-    result = {"status": "INSUFFICIENT", "limitations": ["planning_budget_exhausted",
-        "unstructured_final_response"], "consulted_tools": [{"tool": "get_case_evidence", "result": {
+    result = {"status": "INSUFFICIENT", "intent": "INSUFFICIENT", "topics": ["OTHER"],
+        "limitations": ["planning_budget_exhausted", "unstructured_final_response"], "consulted_tools": [{"tool": "get_case_evidence", "result": {
             "status": "AVAILABLE", "evidence_refs": ["CASE-EV-0001"]}}]}
     status, answer, findings = render_investigation_result(result, {}, {
         "CASE-EV-0001": {"source": "case", "rule": "R04", "summary": "Deviation evidence",
                          "meaning": "Volume deviation vs. history", "value": "Z=2.1"}},
         question="¿Qué reglas de negocio activó este caso y qué significan?")
-    assert status == "ANSWERED"
-    assert "R04" in answer and "Z=2.1" in answer
-    assert findings[0]["evidence_ref"] == "CASE-EV-0001"
+    assert status == "INSUFFICIENT"
+    assert findings == []
 
 
 def test_renderer_never_recovers_locally_from_unverified_model_reference():
@@ -182,7 +182,7 @@ def test_openrouter_planner_turns_plain_text_into_reference_only_terminal_signal
     planner.bind_query(HttpRequestBudget(1, time.monotonic() + 10), object(), "a" * 32)
     planned = asyncio.run(planner.plan("Explain rules", [], []))
     assert planned == [{"id": "unstructured-final", "name": "__unstructured_final__",
-        "arguments": {"evidence_refs": ["CASE-EV-0001"]}}]
+        "arguments": {"evidence_refs": ["CASE-EV-0001"]}, "source": "assistant_content"}]
     assert "Respuesta narrativa" not in json.dumps(planned)
 
 
@@ -201,16 +201,22 @@ def test_run_aggregate_renderer_requires_consulted_reference():
     aggregate = {"status": "AVAILABLE", "case_count": 10,
         "category_distribution": {"Follow-up": 10}, "priority_distribution": {"High": 2},
         "score_distribution": {"minimum": .1, "median": .5, "maximum": .9},
-        "rule_frequency": [{"rule_id": "R04", "count": 8}],
+        "rule_frequency": [{"rule_id": "R04", "name": "R04", "count": 8}],
         "human_review": {"required": 6, "percentage": 60.0},
         "evidence_refs": ["RUN-EV-AGG-0001"], "missing_fields": {}}
-    result = {"status": "INSUFFICIENT", "limitations": ["planning_budget_exhausted"],
+    result = {"status": "EVIDENCE_BACKED", "intent": "ANALYSIS",
+        "topics": ["RULE_FREQUENCY", "HITL_LOAD"], "findings": ["RUN-EV-AGG-0001"],
+        "limitations": [],
         "consulted_tools": [{"tool": "get_execution_summary", "result": aggregate}]}
     status, response, findings = render_investigation_result(result,
-        {"execution_scope": True}, {"RUN-EV-AGG-0001": {"source": "case", "summary": "Aggregate"}},
+        {"execution_scope": True}, {"RUN-EV-AGG-0001": {"source": "case", "summary": "Aggregate",
+            "case_count": 10, "human_review_required": 6, "human_review_percentage": 60.0,
+            "rule_frequency": json.dumps([{"rule_id": "R04", "name": "R04", "count": 8}]),
+            "priority_distribution": json.dumps({"High": 2})}},
         question="En la ejecución completa, identifica reglas frecuentes, prioridades y carga de revisión")
     assert status == "ANSWERED"
-    assert "10 casos" in response and "R04 (8)" in response and "60.0%" in response
+    assert "R04 (8)" in response and "60.00%" in response
+    assert "scores" not in response.lower()
     assert findings[0]["evidence_ref"] == "RUN-EV-AGG-0001"
 
 
@@ -257,6 +263,33 @@ def test_budget_reconciliation_preserves_spend_and_records_authorized_increase(t
     assert adjustments[0]["reason"] == "authorized_high_capacity_increase_f16c4"
     with pytest.raises(ValueError, match="cannot_shrink"):
         store.get_or_increase_session_budget("session", .5)
+    engine.dispose()
+
+
+def test_configuration_budget_increase_is_explicit_atomic_and_preserves_active_reservations(tmp_path):
+    from sqlalchemy import select
+    from fraudguard.investigator_store import (InvestigatorAuditStore, create_schema,
+        investigator_budget_adjustments, investigator_budget_sessions, make_engine)
+    engine = make_engine(f"sqlite:///{tmp_path / 'configuration-budget-increase.sqlite'}")
+    create_schema(engine)
+    store = InvestigatorAuditStore(engine)
+    store.reserve_session_budget("session", .50, "c" * 32, .10)
+    before = store.session_budget_status("session", .50)
+    assert before == {"session_budget_usd": .50, "session_spent_usd": 0.0,
+        "session_reserved_usd": .10, "session_remaining_usd": .40}
+    after = store.increase_session_budget("session", .50, .75, .50,
+        "Needed for pending investigations", "admin-user")
+    assert after["session_budget_usd"] == pytest.approx(.75)
+    assert after["session_reserved_usd"] == pytest.approx(.10)
+    assert after["session_remaining_usd"] == pytest.approx(.65)
+    with pytest.raises(ValueError, match="changed_since_preview"):
+        store.increase_session_budget("session", .50, .90, .50, "stale preview", "admin-user")
+    with engine.connect() as conn:
+        ledger = conn.execute(select(investigator_budget_sessions)).mappings().one()
+        adjustments = conn.execute(select(investigator_budget_adjustments)).mappings().all()
+    assert ledger["spent_usd"] == pytest.approx(0)
+    assert ledger["reserved_usd"] == pytest.approx(.10)
+    assert len(adjustments) == 1 and adjustments[0]["reason"].startswith("admin:admin-user | ")
     engine.dispose()
 
 
@@ -315,6 +348,14 @@ def test_execution_mcp_tools_use_stdio_and_do_not_return_raw_rows(tmp_path, monk
                     arguments={"case_refs": ["CASE-0001"]})
                 assert details.structuredContent["status"] == "AVAILABLE"
                 assert "do-not-export" not in json.dumps(details.structuredContent)
+                priority = await session.call_tool("get_execution_priority_candidates",
+                    arguments={"limit": 2})
+                candidates = priority.structuredContent["candidates"]
+                assert len(candidates) == 2
+                prioritized_details = await session.call_tool("get_execution_case_details",
+                    arguments={"case_refs": [candidates[0]["case_ref"]]})
+                assert prioritized_details.structuredContent["status"] == "AVAILABLE"
+                assert "do-not-export" not in json.dumps(prioritized_details.structuredContent)
     asyncio.run(run_mcp())
 
 
@@ -338,7 +379,9 @@ def test_investigator_simulated_planner_uses_real_stdio_for_full_run(tmp_path, m
     planner = SimulatedPlanner([
         [{"id": "summary", "name": "get_execution_summary", "arguments": {}}],
         [{"id": "final", "name": "__final__", "arguments": {
-            "status": "ANSWERED", "evidence_refs": ["RUN-EV-AGG-0001"], "limitation_codes": []}}],
+            "status": "ANSWERED", "intent": "ANALYSIS",
+            "topics": ["RULE_FREQUENCY", "PRIORITY_DISTRIBUTION", "HITL_LOAD"],
+            "evidence_refs": ["RUN-EV-AGG-0001"], "limitation_codes": []}}],
     ])
     result = asyncio.run(Investigator(planner=planner).investigate(
         question="Analiza la ejecución completa: reglas frecuentes, prioridades y carga de revisión humana.",
@@ -348,7 +391,7 @@ def test_investigator_simulated_planner_uses_real_stdio_for_full_run(tmp_path, m
     status, answer, findings = service.render_investigation_result(result, context, catalog,
         question="Analiza la ejecución completa: reglas frecuentes, prioridades y carga de revisión humana.")
     assert status == "ANSWERED"
-    assert "2 casos persistidos" in answer
+    assert "Reglas más frecuentes" in answer and "Prioridades" in answer and "Revisión humana" in answer
     assert findings[0]["evidence_ref"] == "RUN-EV-AGG-0001"
     assert "internal-only" not in json.dumps(result)
 
@@ -371,15 +414,19 @@ def test_unstructured_final_after_real_mcp_aggregate_uses_verified_local_rendere
     planner = SimulatedPlanner([
         [{"id": "summary", "name": "get_execution_summary", "arguments": {}}],
         [{"id": "plain", "name": "__unstructured_final__", "arguments": {"evidence_refs": []}}],
+        [{"id": "final", "name": "__final__", "arguments": {
+            "status": "ANSWERED", "intent": "ANALYSIS",
+            "topics": ["RULE_FREQUENCY", "PRIORITY_DISTRIBUTION", "HITL_LOAD"],
+            "evidence_refs": ["RUN-EV-AGG-0001"],
+            "limitation_codes": []}}],
     ])
     result = asyncio.run(Investigator(planner=planner).investigate(
         question="Analiza la ejecución completa: reglas frecuentes, prioridades y carga de revisión humana.",
         context=context, role="analista"))
-    assert result["status"] == "INSUFFICIENT"
-    assert result["budget"]["logical_calls"] == 2
-    assert result["limitations"] == ["unstructured_final_response"]
+    assert result["status"] == "EVIDENCE_BACKED"
+    assert result["budget"]["logical_calls"] == 3
     status, answer, findings = service.render_investigation_result(result, context, catalog,
         question="Analiza la ejecución completa: reglas frecuentes, prioridades y carga de revisión humana.")
     assert status == "ANSWERED"
-    assert "1 casos persistidos" in answer
+    assert "Reglas más frecuentes" in answer and "Prioridades" in answer
     assert findings[0]["evidence_ref"] == "RUN-EV-AGG-0001"

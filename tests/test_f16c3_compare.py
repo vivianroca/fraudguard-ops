@@ -68,13 +68,68 @@ def test_compare_context_resolves_all_aliases_against_same_run(monkeypatch):
         service.build_compare_case_context(object(), run["run_id"], ["CASE-0001", "CASE-0003"])
 
 
+def test_resolution_selected_case_evidence_is_catalogued_and_renders_without_model_claims():
+    from fraudguard.investigator_service import _resolution_evidence_context, render_investigation_result
+
+    aliases = [f"CASE-{index:04d}" for index in range(2, 7)]
+    recommendations = [{"case_ref": alias, "action": "CONTINUE_INVESTIGATION",
+        "favorable_evidence": [{"evidence_ref": f"RES-EV-{alias}-RULE-01",
+            "source": "operational_rules", "summary": f"Persisted rule evidence for {alias}",
+            "metrics": {"rule_id": "R09"}, "limitations": ["synthetic_fixture_only"]}],
+        "contradictory_evidence": []} for alias in aliases]
+    by_case, catalog = _resolution_evidence_context(recommendations)
+    evidence = [row for alias in aliases for row in by_case[alias]]
+    refs = [row["evidence_ref"] for row in evidence]
+    context = {"case_aliases": aliases}
+    result = {"status": "INSUFFICIENT", "intent": "ANALYSIS", "topics": ["CASE_EVIDENCE"],
+        "findings": [], "limitations": ["planning_budget_exhausted"],
+        "consulted_tools": [{"tool": "get_selected_case_evidence", "result": {
+            "status": "AVAILABLE", "evidence": evidence, "evidence_refs": refs, "has_more": False}}]}
+
+    status, answer, findings = render_investigation_result(result, context, catalog,
+        question="¿Qué evidencia existe para estos casos?")
+
+    assert status == "ANSWERED"
+    assert all(alias in answer for alias in aliases)
+    assert [row["evidence_ref"] for row in findings] == refs
+    assert all(row["source"] == "investigator_analytics" for row in findings)
+
+
+def test_selected_case_evidence_fallback_marks_incomplete_alias_scope_partial():
+    from fraudguard.investigator_service import _resolution_evidence_context, render_investigation_result
+
+    aliases = ["CASE-0002", "CASE-0003"]
+    by_case, catalog = _resolution_evidence_context([{"case_ref": alias, "action": "ABSTAIN",
+        "favorable_evidence": [{"evidence_ref": f"RES-EV-{alias}-SUMMARY", "source": "operational_case",
+            "summary": f"Persisted summary for {alias}"}], "contradictory_evidence": []} for alias in aliases])
+    row = by_case[aliases[0]][0]
+    result = {"status": "INSUFFICIENT", "intent": "ANALYSIS", "topics": ["CASE_EVIDENCE"],
+        "findings": [], "limitations": ["planning_budget_exhausted"],
+        "consulted_tools": [{"tool": "get_selected_case_evidence", "result": {
+            "status": "AVAILABLE", "evidence": [row], "evidence_refs": [row["evidence_ref"]],
+            "has_more": True}}]}
+
+    status, answer, findings = render_investigation_result(result, {"case_aliases": aliases}, catalog,
+        question="¿Qué evidencia existe para estos casos?")
+
+    assert status == "PARTIAL"
+    assert "1 de 2" in answer
+    assert len(findings) == 1 and findings[0]["facts"]["case_ref"] == aliases[0]
+
+
 def test_mcp_compare_tools_enforce_selection_scope_and_return_references(tmp_path):
     from fraudguard.investigator_compare import compare_case_records
     records = sample_records()
     comparison = compare_case_records(records)
+    resolution_evidence_by_case = {row["case_ref"]: [{
+        "case_ref": row["case_ref"], "evidence_ref": f"RES-EV-{row['case_ref']}-RULE-01",
+        "source": "operational_rules", "summary": f"Resolution evidence for {row['case_ref']}",
+        "metrics": {"rule_id": "R09"}, "limitations": [],
+    }] for row in records}
     context = {"case_alias": "CASE-0001", "case_aliases": ["CASE-0001", "CASE-0002"],
         "case_records": records, "tools": {"compare_selected_cases": comparison},
-        "entity_aliases": []}
+        "entity_aliases": [], "resolution_case_scope": ["CASE-0001", "CASE-0002"],
+        "resolution_evidence_by_case": resolution_evidence_by_case}
 
     async def run():
         context_path = tmp_path / "compare-context.json"
@@ -103,8 +158,14 @@ def test_mcp_compare_tools_enforce_selection_scope_and_return_references(tmp_pat
                     {"case_refs": ["CASE-0001"]})
                 assert narrowed.isError or narrowed.structuredContent["status"] != "AVAILABLE"
                 evidence = await client.call_tool("get_selected_case_evidence",
+                    {"case_refs": ["CASE-0001", "CASE-0002"]})
+                assert evidence.structuredContent["evidence_refs"] == [
+                    "RES-EV-CASE-0001-RULE-01", "RES-EV-CASE-0002-RULE-01"]
+                assert evidence.structuredContent["evidence"][0]["source"] == "operational_rules"
+                partial = await client.call_tool("get_selected_case_evidence",
                     {"case_refs": ["CASE-0002"]})
-                assert evidence.structuredContent["evidence_refs"] == ["CMP-EV-CASE-0002"]
+                assert partial.structuredContent["status"] == "REJECTED"
+                assert partial.structuredContent["reason"] == "selection_must_match_investigation_scope"
     asyncio.run(run())
 
 
@@ -121,7 +182,8 @@ def test_renderer_renders_only_complete_compared_scope_and_rejects_fabricated_re
     catalog["CMP-EV-CASE-0001"].update(comparison_facts(comparison))
     tools = [{"tool": "compare_selected_cases", "result": comparison}]
     context = {"case_aliases": aliases}
-    planner_result = {"status": "INSUFFICIENT", "findings": [], "limitations": [],
+    planner_result = {"status": "INSUFFICIENT", "intent": "COMPARISON", "topics": ["CASE_COMPARISON"],
+                      "findings": [], "limitations": ["insufficient_verified_evidence"],
                       "consulted_tools": tools}
     status, answer, findings = render_investigation_result(planner_result, context, catalog,
         question="¿Qué reglas tienen en común estos casos?")
@@ -134,6 +196,57 @@ def test_renderer_renders_only_complete_compared_scope_and_rejects_fabricated_re
             **comparison, "evidence_refs": ["CMP-EV-CASE-0001", "CMP-EV-CASE-9999"]}}]}
     assert render_investigation_result(fake, context, catalog,
         question="¿Qué reglas tienen en común estos casos?")[0] == "INSUFFICIENT"
+
+
+def test_partial_synthesis_is_completed_from_full_selected_case_comparison():
+    from fraudguard.investigator_compare import compare_case_records
+    from fraudguard.investigator_service import render_investigation_result
+
+    records = [
+        {"case_ref": "CASE-0002", "category": "Seguimiento", "priority": "Alta",
+         "model_score": .34, "rule_score": .38, "transaction_count": 5, "human_review": True,
+         "rules": [{"rule_id": "R04", "name": "Rule 04", "evidence": "Recorded rule"}], "missing_fields": []},
+        {"case_ref": "CASE-0003", "category": "Seguimiento", "priority": "Alta",
+         "model_score": .32, "rule_score": .44, "transaction_count": 4, "human_review": True,
+         "rules": [{"rule_id": "R05", "name": "Rule 05", "evidence": "Recorded rule"}], "missing_fields": []},
+        {"case_ref": "CASE-0004", "category": "Seguimiento", "priority": "Alta",
+         "model_score": .30, "rule_score": .58, "transaction_count": 6, "human_review": True,
+         "rules": [{"rule_id": "R08", "name": "Rule 08", "evidence": "Recorded rule"},
+                   {"rule_id": "R09", "name": "Rule 09", "evidence": "Recorded rule"}], "missing_fields": []},
+        {"case_ref": "CASE-0005", "category": "Seguimiento", "priority": "Alta",
+         "model_score": .07, "rule_score": .10, "transaction_count": 1, "human_review": True,
+         "rules": [{"rule_id": "R07", "name": "Cliente sin historial", "evidence": "Recorded rule"}], "missing_fields": []},
+        {"case_ref": "CASE-0006", "category": "Seguimiento", "priority": "Alta",
+         "model_score": .07, "rule_score": .35, "transaction_count": 2, "human_review": True,
+         "rules": [{"rule_id": "R10", "name": "Rule 10", "evidence": "Recorded rule"}], "missing_fields": []},
+    ]
+    aliases = [row["case_ref"] for row in records]
+    comparison = compare_case_records(records, aliases)
+    refs = comparison["evidence_refs"]
+    catalog = {f"CMP-EV-{row['case_ref']}": {
+        "source": "case", "summary": f"{row['case_ref']}: " + "; ".join(
+            rule["rule_id"] + " " + rule["name"] for rule in row["rules"]),
+        "case_ref": row["case_ref"], "rules": ",".join(rule["rule_id"] for rule in row["rules"]),
+        "category": row["category"], "priority": row["priority"]} for row in records}
+    tool_outputs = [{"tool": "compare_selected_cases", "result": comparison}]
+    result = {"status": "EVIDENCE_BACKED", "intent": "COMPARISON",
+        "topics": ["CASE_COMPARISON", "PRIORITIZATION"],
+        "findings": ["CMP-EV-CASE-0002", "CMP-EV-CASE-0004", "CMP-EV-CASE-0005"], "limitations": [],
+        "claims": [
+            {"kind": "FACT", "text": "R07 solo aparece en CASE-0005; R08 y R09 en CASE-0004.",
+             "topics": ["CASE_COMPARISON"],
+             "evidence_refs": ["CMP-EV-CASE-0004", "CMP-EV-CASE-0005"]},
+            {"kind": "FACT", "text": "999999 operaciones en la selección.",
+             "topics": ["CASE_COMPARISON"], "evidence_refs": ["CMP-EV-CASE-0002"]}],
+        "consulted_tools": tool_outputs}
+
+    status, _answer, findings = render_investigation_result(result,
+        {"case_aliases": aliases}, catalog, question="Resume las reglas de estos casos")
+
+    assert status == "PARTIAL"
+    assert all(alias in _answer for alias in aliases)
+    assert [item["facts"]["case_ref"] for item in findings] == aliases
+    assert [item["evidence_ref"] for item in findings] == refs
 
 
 def test_investigator_uses_mcp_stdio_and_simulated_planner_for_compare():
@@ -154,7 +267,8 @@ def test_investigator_uses_mcp_stdio_and_simulated_planner_for_compare():
         [{"id": "compare", "name": "compare_selected_cases",
           "arguments": {"case_refs": ["CASE-0001", "CASE-0002"]}}],
         [{"id": "final", "name": "__final__", "arguments": {
-            "status": "ANSWERED", "evidence_refs": refs, "limitation_codes": []}}],
+            "status": "ANSWERED", "intent": "ANALYSIS", "topics": ["CASE_COMPARISON"],
+            "evidence_refs": refs, "limitation_codes": []}}],
     ])
     async def run():
         result = await Investigator(planner=planner).investigate(

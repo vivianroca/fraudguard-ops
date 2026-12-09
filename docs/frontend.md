@@ -24,7 +24,11 @@ Open:
 | Operational PostgreSQL | `127.0.0.1:15433` | Published only on loopback for local inspection. |
 | Fraud Memory PostgreSQL | Not published | Internal Compose network only. |
 
-The demo uses synthetic processing. `FRAUDGUARD_LLM=off` keeps OpenRouter disabled for the four operational agents. Fraud DNA, Fraud Network, Fraud Memory, and Investigator have separate demo-only flags and isolated data. Investigator can make provider requests only after an analyst submits a question and only when the demo's local OpenRouter credential is configured; its budgets and live limitations are documented in [docs/investigator_copilot.md](investigator_copilot.md). The interface reports unavailable or insufficient evidence rather than fabricating a result.
+The Audit & Monitoring link to FastAPI Docs is compiled from `FRAUDGUARD_API_DOCS_URL` (default for
+this demo: `http://127.0.0.1:18001/docs`). Set it in the Compose environment when the API is exposed
+under a different host or port; it opens Swagger UI in a new tab.
+
+The demo uses synthetic processing. `.env.f16demo` is the persistent source for demo credentials and LLM mode. The demo is configured with `FRAUDGUARD_LLM=on` so an authenticated administrator can select Generative Resolution; this does not start a run or issue an inference. Resolution remains Shadow Mode and the API enforces the administrator role. To disable all provider requests for safety, set `FRAUDGUARD_LLM=off` in `.env.f16demo` and recreate only the API service with the Compose command above; the UI will then expose deterministic mode. Fraud DNA, Fraud Network, Fraud Memory, and Investigator have separate demo-only flags and isolated data. Investigator can make provider requests only after an analyst submits a question and only when the demo's local OpenRouter credential is configured; its budgets and live limitations are documented in [docs/investigator_copilot.md](investigator_copilot.md). The interface reports unavailable or insufficient evidence rather than fabricating a result.
 
 The first image build downloads the pinned local embedding model `intfloat/multilingual-e5-small` at revision `614241f622f53c4eeff9890bdc4f31cfecc418b3` (384 dimensions) into the demo's `cache_modelo` volume. Encoding runs locally on CPU. The model is used for the isolated Fraud Memory index; lexical retrieval is the operational search strategy. No document is sent to an embedding provider.
 

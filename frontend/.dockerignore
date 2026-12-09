@@ -1,5 +1,5 @@
-node_modules
-dist
-scripts
-*.tsbuildinfo
-.DS_Store
+.env*
+node_modules/
+dist/
+coverage/
+*.log

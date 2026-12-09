@@ -2,8 +2,9 @@
 
 > **F16 local frontend demo:** see [docs/frontend.md](docs/frontend.md) for isolated macOS Docker startup, URLs, demo authentication, and safe shutdown. API/frontend contracts are listed in [docs/frontend_api_contracts.md](docs/frontend_api_contracts.md).
 
-**Prototipo de triaje multiagente de alertas de fraude.** Proyecto final de Product Development
-(Universidad Galileo, 2026), desarrollado por el equipo académico FraudGuard Ops de cuatro integrantes.
+**FraudGuard Ops — Academic Release Candidate v1.0.0-rc.1.** Prototipo de triaje multiagente de
+alertas de fraude, desarrollado por el equipo académico FraudGuard Ops para Product Development
+(Universidad Galileo, 2026).
 El historial Git conserva las atribuciones de autor de cada commit; la autoría colectiva no sustituye
 ni reescribe esas contribuciones.
 
@@ -39,7 +40,7 @@ etiquetas para medir y mejorar el sistema.
 
 Decisiones y alternativas: [`DECISIONES.md`](DECISIONES.md).
 
-## Reproducir localmente
+## Instalar desde un clon limpio
 
 Requisitos: Git, Docker Desktop con Compose v2 y aproximadamente 5 GB de RAM disponibles. Los puertos
 locales predeterminados son API `8001`, MLflow `5002`, Airflow `8080` y PostgreSQL `5433`; todos se
@@ -48,14 +49,13 @@ publican en loopback. Se pueden cambiar `FRAUDGUARD_API_PORT` y `MLFLOW_PORT` en
 ```bash
 git clone https://github.com/vivianroca/fraudguard-ops.git
 cd fraudguard-ops
-git switch dev
-cp .env.example .env
+git switch main
+python3 scripts/prepare_environment.py
 ```
 
-Antes de iniciar, sustituye en `.env` todos los valores `cambiar-*` y los campos vacíos de credenciales
-locales por secretos aleatorios únicos (32 bytes como mínimo para salt HMAC y tokens bearer). No uses
-credenciales compartidas ni publiques `.env`. La clave `OPENROUTER_API_KEY` puede quedar vacía y
-`FRAUDGUARD_LLM=off` mantiene el funcionamiento determinista. No se necesita una clave LLM para la demo.
+El script crea `.env` una sola vez, con permisos `0600` y secretos aleatorios. No muestra sus valores
+ni reemplaza un archivo existente. `OPENROUTER_API_KEY` queda vacía y `FRAUDGUARD_LLM=off`, por lo que
+la instalación inicia en modo determinista sin llamadas externas. No compartas ni publiques `.env`.
 
 Valida la configuración y arranca el entorno:
 
@@ -77,13 +77,21 @@ token local de analista o administrador de `.env`; no compartas ese valor. Airfl
 En un entorno Airflow nuevo los DAGs se crean pausados por defecto para impedir ejecuciones
 programadas inesperadas. Actívalos explícitamente desde Airflow solo cuando se quiera procesar datos.
 El servicio `bootstrap` registra el modelo de riesgo en MLflow y lo promueve a `@campeon` si todavía
-no existe.
+no existe y hay un artefacto preparado en `data/processed/modelo_riesgo.joblib`.
+
+En la demo sintética base, los scores transaccionales son fixtures y no predicciones del
+HistGradientBoosting entrenado. El modelo HGB se entrena/registra cuando existe el histórico IEEE-CIS
+preparado de acuerdo con su licencia; el artefacto de datos/modelo no se incluye en esta RC.
 
 ### Frontend y extensiones analíticas
 
-El frontend React del entorno aislado de demostración tiene instrucciones propias en
-[`docs/frontend.md`](docs/frontend.md), incluidos su comando Compose, URL, autenticación y cierre que
-preserva volúmenes. No mezclar sus servicios y datos sintéticos con la instalación persistente.
+El frontend React y las perspectivas analíticas de la demo tienen instrucciones en
+[`docs/frontend.md`](docs/frontend.md). Ese Compose usa proyecto, credenciales, puertos y volúmenes
+propios, separados de la instalación base. Investigator es un espacio evidence-first de solo lectura
+con MCP y Analytical Context Memory. Resolution genera recomendaciones en Shadow Mode, admite Human
+Review y procesa casos elegibles en batches con límites globales por ejecución. Configuration y AI
+Governance exponen configuración versionada, auditoría y métricas persistidas. La exportación HTML
+funciona offline para los turnos presentes en la sesión; no reconstruye transcripciones no persistidas.
 
 El repositorio incluye capacidades experimentales separadas del flujo operativo: Fraud DNA
 (perfilamiento longitudinal), Fraud Network (relaciones heterogéneas), Investigator (consulta de solo
@@ -99,6 +107,22 @@ fraude real.
 - **Sin datos de Kaggle:** la API usa la demo sintética versionada en `demo/data/` (15 cortes ficticios,
   perfiles y scores precalculados). Sirve para reproducir el flujo con casos y entidades sintéticas;
   sus resultados no demuestran rendimiento predictivo en datos reales.
+- **Dataset integrado:** `data/synthetic/unified_fraud_v1_2/` contiene cortes sintéticos de 27, 95 y
+  200 casos, 600 días de eventos, manifiestos de lineage y hashes. `evaluation_reserved/ground_truth.csv`
+  es solo para evaluación posterior y no se consume en el flujo operacional. El validador integrado
+  también abre las etiquetas; ejecútalo únicamente después de congelar recomendaciones, al iniciar la
+  evaluación experimental:
+
+  ```bash
+  docker compose build api
+  docker run --rm --network none -e PYTHONPATH=/app/src -e FRAUDGUARD_LLM=off \
+    -v "$PWD:/app:ro" -w /app fraudguard-ops/api:1.0.0 \
+    python scripts/validate_unified_synthetic_dataset.py --dataset data/synthetic/unified_fraud_v1_2
+  ```
+
+  La generación desde seed `20261207` se documenta en
+  [`data/synthetic/unified_fraud_v1_2/README.md`](data/synthetic/unified_fraud_v1_2/README.md).
+  El validador también lee ground truth; no lo ejecutes hasta congelar recomendaciones.
 - **Con IEEE-CIS (Kaggle):** descargar `train_transaction.csv.zip` y `train_identity.csv.zip` de
   https://www.kaggle.com/competitions/ieee-fraud-detection/data y preparar los datos:
 
@@ -116,8 +140,10 @@ fraude real.
 El modo inicial recomendado es `FRAUDGUARD_LLM=off`: las decisiones se resuelven por reglas/modelo
 local cuando corresponde y la zona gris se escala a revisión humana; la narrativa usa la plantilla
 determinista. Para una prueba autorizada se configura una clave individual en `OPENROUTER_API_KEY` y
-se habilita explícitamente `FRAUDGUARD_LLM`. Los modelos, límites, ZDR y demás guardrails se configuran
-mediante variables documentadas en `.env.example`. `/health` informa si el sistema está degradado.
+se habilita explícitamente `FRAUDGUARD_LLM=on` en `.env`. Eso no inicia solicitudes por sí solo: cada
+función requiere acción autenticada y validación server-side. Modelos, límites, ZDR y guardrails se
+configuran en `.env.example`. `/health` informa el estado configurado, pero no garantiza disponibilidad
+del proveedor externo.
 
 ## Demo
 
@@ -185,6 +211,11 @@ válidas. Las pruebas deterministas usan datos sintéticos, proveedor LLM simula
 PostgreSQL real requiere habilitación explícita mediante `FRAUDGUARD_TEST_POSTGRES=1` y una base de
 prueba; no se ejecuta por defecto. El benchmark con proveedor LLM real es experimental y no forma
 parte de la regresión local.
+
+Las pruebas usan proveedores simulados y datos sintéticos; no miden precisión sobre fraude real. La
+evidencia curada, los resultados parciales y sus limitaciones están en [`docs/evidence/`](docs/evidence/).
+Para reproducir la UI aislada, sigue [`docs/frontend.md`](docs/frontend.md); no uses `down -v` si
+quieres conservar sus datos.
 
 ## Estructura
 
