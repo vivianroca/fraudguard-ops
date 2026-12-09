@@ -1,250 +1,260 @@
 # FraudGuard Ops
 
-> **F16 local frontend demo:** see [docs/frontend.md](docs/frontend.md) for isolated macOS Docker startup, URLs, demo authentication, and safe shutdown. API/frontend contracts are listed in [docs/frontend_api_contracts.md](docs/frontend_api_contracts.md).
+**Plataforma académica para analizar alertas de fraude con evidencia trazable, automatización acotada y revisión humana.** Reúne el pipeline operativo original de cuatro agentes con espacios de investigación y Resolution que separan las señales verificadas, la asistencia generativa y las decisiones autorizadas.
 
-**FraudGuard Ops — Academic Release Candidate v1.0.0-rc.1.** Prototipo de triaje multiagente de
-alertas de fraude, desarrollado por el equipo académico FraudGuard Ops para Product Development
-(Universidad Galileo, 2026).
-El historial Git conserva las atribuciones de autor de cada commit; la autoría colectiva no sustituye
-ni reescribe esas contribuciones.
+> **Academic Release Candidate:** `v1.0.0-rc.1` · rama `main` · [Repositorio](https://github.com/vivianroca/fraudguard-ops)
 
-Cada día, a las 09:00, 12:00 y 16:00, la plataforma de monitoreo de una institución financiera deja un
-reporte de corte con los clientes que superaron umbrales de volumen transaccional: unos 23 casos por
-reporte, en su mayoría falsos positivos. Hoy un analista los revisa uno por uno. FraudGuard Ops los
-procesa solo, resuelve los casos claros con reglas y un modelo de riesgo, usa un LLM únicamente en la
-zona gris, y le entrega al analista una lista priorizada. Las decisiones del analista quedan como
-etiquetas para medir y mejorar el sistema.
+FraudGuard Ops procesa cortes de alertas, organiza casos para analistas y permite investigar patrones usando evidencia del mismo Operational Run. Las reglas y métricas permanecen deterministas. Un LLM puede apoyar tareas delimitadas cuando se habilita y autoriza expresamente; no sustituye el control de alcance, las validaciones ni la revisión humana.
 
+Desarrollado como proyecto académico de **Product Development, Universidad Galileo, 2026**. El historial Git conserva las atribuciones originales de cada commit. La autorización de publicación del equipo no otorga una licencia abierta al código; consulta [PUBLICATION_PERMISSION.md](docs/PUBLICATION_PERMISSION.md).
+
+## Índice
+
+- [Evolución y arquitectura](#evolución-y-arquitectura)
+- [Espacios de trabajo](#espacios-de-trabajo)
+- [Ejecución determinista y generativa](#ejecución-determinista-y-generativa)
+- [Datos](#datos)
+- [Seguridad y gobernanza](#seguridad-y-gobernanza)
+- [Resultados y alcance de la evidencia](#resultados-y-alcance-de-la-evidencia)
+- [Quick Start](#quick-start)
+- [Stack tecnológico](#stack-tecnológico)
+- [Estructura y documentación](#estructura-y-documentación)
+- [Limitaciones y trabajo pendiente](#limitaciones-y-trabajo-pendiente)
+- [Autoría, atribuciones y derechos](#autoría-atribuciones-y-derechos)
+
+## Evolución y arquitectura
+
+La arquitectura inicial organizaba el procesamiento de cortes en cuatro agentes operativos: Ingesta, Auditor, Clasificador y Sintetizador. La evolución actual conserva ese flujo y añade dos espacios analíticos con propósitos distintos: **Investigator**, copilot de solo lectura; y **Resolution Agent**, que genera recomendaciones experimentales en Shadow Mode. Fraud DNA, Network Intelligence y Fraud Memory agregan perspectivas complementarias, cada una con sus propios datos, lineage y límites.
+
+```mermaid
+flowchart LR
+  subgraph Operational[Pipeline operativo]
+    Source[CSV / bandeja de cortes] --> Airflow[Airflow]
+    Airflow --> API[FastAPI]
+    API --> Ingesta[1 · Ingesta y validación]
+    Ingesta --> Auditor[2 · Auditor de reglas e historial]
+    Auditor --> Clasificador[3 · Clasificador]
+    Clasificador --> Sintetizador[4 · Sintetizador de informe]
+  end
+
+  subgraph Analytics[Investigación y recomendación]
+    UI[React workspace] --> Investigator[Investigator · read-only]
+    Investigator --> Planner[Planner]
+    Planner --> MCP[MCP server · herramientas autorizadas]
+    MCP --> Evidence[Fuentes y evidencia con scope]
+    Evidence --> Synthesizer[Synthesizer · síntesis y validación]
+    Synthesizer --> Investigator
+
+    UI --> Resolution[Resolution Agent · Shadow Mode]
+    Resolution --> Policy[Política y baseline deterministas]
+    Resolution --> RPlanner[Planner generativo opcional]
+    RPlanner --> REvidence[Recuperación de evidencia por caso]
+    REvidence --> RValidate[Synthesizer · schema y evidencia]
+    RValidate --> Resolution
+    UI --> Copilot[Resolution Copilot]
+    Copilot --> Investigator
+  end
+
+  subgraph Enrichment[Perspectivas experimentales]
+    Events[Eventos sintéticos / históricos compatibles] --> DNA[Fraud DNA]
+    Events --> Network[Network Intelligence]
+    KB[Fraud Memory · corpus documental] --> RAG[RAG local]
+  end
+
+  Ingesta --> PG[(PostgreSQL · ejecuciones y casos)]
+  Auditor --> PG
+  Clasificador --> PG
+  Sintetizador --> PG
+  Resolution --> PG
+  RValidate --> PG
+  Investigator --> PG
+  DNA --> PG
+  Network --> PG
+  RAG --> PG
+  Human[Analista · Human Review] --> UI
+  Human --> PG
+  PG --> Audit[Auditoría y ledgers]
+  PG --> Governance[AI Governance]
+  API -. trazas y métricas .-> MLflow[MLflow]
+  Bootstrap[Bootstrap del modelo] --> MLflow
 ```
- bandeja de cortes ──► Airflow (09:00 · 12:00 · 16:00, L-V) ──► FastAPI  POST /cortes/siguiente
-                                                                   │
-        ┌──────────────────────────── 4 agentes ───────────────────┴──────────────────────────────┐
-        │ 1 Ingesta y segmentación ─► 2 Auditor de reglas e historial ─► 3 Clasificador ─► 4 Sintetizador │
-        │   Pydantic · SHA-256          Z-scores · listas · modelo de       umbrales + LLM     informe +  │
-        │   (rechaza CSV inválidos)     riesgo (MLflow @campeon)            en zona gris       resumen LLM│
-        └─────────────────────────────────────────────────────────────────────────────────────────┘
-                      │                                       │
-            PostgreSQL: ejecuciones, casos,          MLflow: trazas de cada corte y cada llamada
-            llamadas al LLM, decisiones del          al LLM, Model Registry del modelo de riesgo,
-            analista (etiquetas)                     KPIs diarios (DAG fraudguard_monitoreo_diario)
-```
 
-| Herramienta | Por qué está (y no por estar) |
+El flujo de Investigator es **Planner → herramientas MCP → síntesis/validación**. Las herramientas son de lectura y el backend valida ejecución, aliases, rol y scope. Resolution reutiliza políticas y recuperación de evidencia propias; sus resultados no cambian categorías, prioridades ni cierres operativos. Airflow programa llamadas a la API en lugar de importar la lógica de negocio.
+
+## Espacios de trabajo
+
+El frontend React reúne estos espacios:
+
+| Workspace | Propósito |
 |---|---|
-| **FastAPI** | Contrato del producto: cortes, alertas, casos, revisión del analista, métricas, salud |
-| **Docker Compose** | Todo el producto con un comando: API, PostgreSQL, MLflow y Airflow |
-| **Airflow** | Hay procesos periódicos reales: 3 cortes por día y el registro diario de KPIs |
-| **MLflow** | Model Registry (la API sirve siempre `fraudguard-riesgo@campeon`), trazas de los agentes y del LLM, KPIs |
-| **LangChain + OpenRouter** | Salida estructurada (Pydantic) para dictámenes y resumen, con modelo de respaldo de otro proveedor |
-| **Git** | Versiones del código y de las reglas (`config/rules.json`) |
+| **Overview** | Salud del entorno, métricas y ejecuciones operativas. |
+| **Alert Management** | Casos operativos y flujos existentes de revisión autorizada. |
+| **Fraud DNA** | Perfiles longitudinales y señales de comportamiento con lineage/as-of. |
+| **Fraud Network** | Relaciones y snapshots de red; análisis experimental independiente. |
+| **Investigator** | Filtros, análisis, selección explícita, evidencia MCP y chat de solo lectura. |
+| **Fraud Resolution** | Recommendation Explorer, métricas, simulación de políticas y grupos A/B. Incluye Human Review experimental y Resolution Copilot. |
+| **Fraud Memory** | Búsqueda documental RAG; similitud documental no equivale a riesgo de fraude. |
+| **Audit & Monitoring** | Auditoría, estado de servicios y acceso a FastAPI Docs. |
+| **AI Governance** | Telemetría y costos persistidos, distinguiendo importes confirmados de exposición desconocida. |
+| **Configuration** | Configuración efectiva/versionada, límites y administración autorizada. |
 
-Decisiones y alternativas: [`DECISIONES.md`](DECISIONES.md).
+Investigator exporta los turnos disponibles en la sesión actual como HTML autónomo. El archivo puede abrirse offline; no reconstruye conversaciones que no estén disponibles o persistidas.
 
-## Instalar desde un clon limpio
+## Ejecución determinista y generativa
 
-Requisitos: Git, Docker Desktop con Compose v2 y aproximadamente 5 GB de RAM disponibles. Los puertos
-locales predeterminados son API `8001`, MLflow `5002`, Airflow `8080` y PostgreSQL `5433`; todos se
-publican en loopback. Se pueden cambiar `FRAUDGUARD_API_PORT` y `MLFLOW_PORT` en `.env`.
+| Modo | Qué hace | Qué no implica |
+|---|---|---|
+| **Determinista** | Ejecuta validaciones, reglas, métricas, política y plantillas con los datos disponibles. Es la ruta predeterminada y no requiere una API key externa. | No convierte scores sintéticos en predicciones de un modelo HGB. |
+| **Generativo** | Si está habilitado, autorizado y dentro de los límites, permite usar un LLM para tareas delimitadas. Resolution selecciona casos elegibles explícitamente y los procesa en batches secuenciales con presupuesto global por run. | No se inicia por cargar la página ni por cambiar filtros; no ejecuta decisiones operativas. “Accepted” en telemetría es estado de validación de una propuesta, no aceptación humana ni precisión predictiva. |
+
+El modo generativo del pipeline operativo, Investigator y Resolution se configura con controles independientes. En particular, Investigator requiere una pregunta explícita; Resolution requiere iniciar un run. Las ejecuciones Resolution permanecen en **Shadow Mode**. Human Review registra feedback experimental append-only sin aplicarlo a Alert Management.
+
+## Datos
+
+| Fuente | Uso y límites |
+|---|---|
+| **IEEE-CIS / Fraud Detection** | Dataset original de la competencia Kaggle, útil para preparación histórica y entrenamiento/evaluación local. No se redistribuye en este repositorio por sus condiciones de uso. El campo `isFraud` no forma parte de las entradas operativas de los agentes. |
+| **Fixtures sintéticos del demo** | Datos versionados para reproducir el flujo sin descargar Kaggle ni usar información de clientes reales. |
+| **Unified Synthetic v1.2** | `data/synthetic/unified_fraud_v1_2/`: seed `20261207`, source `unified-fraud-20261207`, lineage y manifiestos con hashes, 600 días de eventos y cortes de 27, 95 y 200 casos. La incorporación a PostgreSQL del demo es un paso explícito, separado del arranque de Compose. |
+| **Scores transaccionales sintéticos** | Valores precalculados incluidos para reproducir la demo. No son resultados de inferencia del HistGradientBoosting (HGB) preentrenado. |
+| **Patrones y relaciones** | El generador crea escenarios conductuales sintéticos, cambios de frecuencia/monto y entidades con relaciones compartidas. Fraud DNA y Network Intelligence los analizan como fuentes experimentales con namespace y temporalidad propios; snapshots incompatibles no se mezclan. |
+| **Ground truth** | `evaluation_reserved/ground_truth.csv` contiene etiquetas exclusivamente sintéticas. Está separado del runtime: no se envía a prompts, recomendaciones ni herramientas MCP operacionales. La validación experimental debe realizarse después de congelar los resultados que se evaluarán. |
+
+El generador rehúsa sobrescribir un directorio de salida no vacío. Consulta [la guía del dataset](data/synthetic/unified_fraud_v1_2/README.md) y el importador `scripts/incorporate_unified_demo.py`. La instalación no requiere Kaggle.
+
+## Seguridad y gobernanza
+
+- **Guardrails backend:** autenticación, roles, validación de scope, límites de respuesta y presupuesto no dependen de controles visuales ni prompts.
+- **Roles:** analista y administrador tienen permisos distintos; identidad de auditoría deriva del bearer autenticado.
+- **Evidence-first:** findings y respuestas conservan referencias verificables. Datos ausentes, evidencia insuficiente, problemas de herramienta y restricciones de alcance se distinguen; ausencia de evidencia no equivale a ausencia de fraude.
+- **Shadow Mode:** Resolution no cierra alertas ni modifica decisiones operativas. Sus recomendaciones y Human Review permanecen en persistencia experimental separada.
+- **Human-in-the-loop:** el feedback humano requiere selección explícita y confirmación; lotes inválidos no se persisten parcialmente. Los registros experimentales son append-only.
+- **Presupuesto y recursos:** límites globales por run/investigación, reservas, conciliación, idempotencia y deadline. Costos confirmados y exposición desconocida se presentan por separado.
+- **Trazabilidad:** lineage/as-of, configuración efectiva, versiones y eventos técnicos sanitizados se asocian a ejecuciones. MLflow y telemetría no deben impedir el procesamiento operativo.
+- **Autonomía controlada:** un LLM puede seleccionar herramientas permitidas en Investigator, pero no alterar reglas, scores, casos fuera de scope ni decisiones humanas. La selección visual no amplía el alcance autorizado.
+- **Secretos locales:** los scripts crean credenciales locales que no deben publicarse. `.env`, `.env.f16demo`, tokens y claves OpenRouter están excluidos de Git.
+
+## Resultados y alcance de la evidencia
+
+Los números siguientes provienen de pruebas e informes documentados en [`docs/evidence/f16_release_candidate_evidence.md`](docs/evidence/f16_release_candidate_evidence.md). Indican cobertura de ejecución o aceptación técnica; **no son medidas de precisión sobre fraude real**.
+
+- **Aceptación F16 histórica:** 181 pruebas aprobadas, 0 fallidas y 1 omitida; además, una validación PostgreSQL aislada aprobada. La suite offline posterior de la Release Candidate registró 496 aprobadas, 8 omitidas y 2 xfailed.
+- **Multibatch determinista:** particionamiento de poblaciones 27/95/200 en 5/16/34 batches con batch size 6, sin alias duplicados.
+- **Ejecución generativa sintética de 95 casos:** se seleccionaron 30, se completaron 12 y 18 seleccionados quedaron incompletos; 65 elegibles estaban intencionalmente fuera del alcance `LIMITED`. El run terminó `PARTIAL`. No es cobertura completa ni un resultado de precisión.
+- **Investigator y exportación:** pruebas offline de continuidad/contexto, evidencia y exportación HTML con fixtures/mocks; la prueba no certifica disponibilidad del proveedor ni calidad generativa live.
+- **PostgreSQL y dataset:** migración aislada y lineage de los cortes unificados verificados según la evidencia publicada. La instalación limpia y sus límites están descritos en release notes.
+
+Se diferencian cuatro conceptos: cobertura de casos, aceptación de una propuesta por validación automática, aceptación de pruebas y revisión humana. Ninguno debe leerse como sinónimo de precisión predictiva.
+
+## Quick Start
+
+### Demo recomendada: frontend y modo determinista
+
+Requisitos: Git, Docker con Docker Compose v2 y Python 3.10+ para generar credenciales. El demo usa un proyecto y volúmenes propios `fraudguard-f16-demo`; sus puertos se publican en loopback.
 
 ```bash
 git clone https://github.com/vivianroca/fraudguard-ops.git
 cd fraudguard-ops
 git switch main
-python3 scripts/prepare_environment.py
+python3 scripts/prepare_f16_demo.py
+docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
+  -f docker-compose.yaml -f docker-compose.f16-demo.yaml config --quiet
+docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
+  -f docker-compose.yaml -f docker-compose.f16-demo.yaml up -d --build
 ```
 
-El script crea `.env` una sola vez, con permisos `0600` y secretos aleatorios. No muestra sus valores
-ni reemplaza un archivo existente. `OPENROUTER_API_KEY` queda vacía y `FRAUDGUARD_LLM=off`, por lo que
-la instalación inicia en modo determinista sin llamadas externas. No compartas ni publiques `.env`.
+La configuración generada deja `FRAUDGUARD_LLM=off` y la clave OpenRouter vacía. No requiere proveedor externo. Abre:
 
-Valida la configuración y arranca el entorno:
+- Frontend: <http://127.0.0.1:5173>
+- FastAPI Docs: <http://127.0.0.1:18001/docs>
+- Airflow: <http://127.0.0.1:18080>
+- MLflow: <http://127.0.0.1:15002>
+- PostgreSQL demo: `127.0.0.1:15433`
+
+Inicia sesión con el token de analista o administrador de `.env.f16demo`; el script no imprime las credenciales. Para importar los tres Operational Runs unificados en una base demo nueva, ejecuta el paso de escritura idempotente:
 
 ```bash
-docker compose config --quiet
-docker compose up -d --build
-curl -fsS http://127.0.0.1:8001/health
+docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
+  -f docker-compose.yaml -f docker-compose.f16-demo.yaml \
+  exec api python scripts/incorporate_unified_demo.py --apply
 ```
 
-- API y documentación interactiva: http://127.0.0.1:8001/docs
-- MLflow: http://127.0.0.1:5002
-- Airflow: http://127.0.0.1:8080 (usuario `admin`; contraseña local `AIRFLOW_ADMIN_PASSWORD`)
-- PostgreSQL: `127.0.0.1:5433` (no se publica en interfaces de red externas)
+La primera ejecución genera los runs desde el dataset versionado; las repeticiones reconocen cortes ya importados. El proceso no necesita LLM. Para instrucciones de reproducción de fixtures, acceso y parada segura, consulta [docs/frontend.md](docs/frontend.md). Detén solo el proyecto demo y no uses `down -v` si quieres conservar los datos.
 
-La API requiere bearer token para sus rutas protegidas. En Swagger, pulsa **Authorize** y utiliza el
-token local de analista o administrador de `.env`; no compartas ese valor. Airflow usa internamente
-`FRAUDGUARD_API_TOKEN_AIRFLOW`.
+### Habilitar OpenRouter explícitamente (opcional)
 
-En un entorno Airflow nuevo los DAGs se crean pausados por defecto para impedir ejecuciones
-programadas inesperadas. Actívalos explícitamente desde Airflow solo cuando se quiera procesar datos.
-El servicio `bootstrap` registra el modelo de riesgo en MLflow y lo promueve a `@campeon` si todavía
-no existe y hay un artefacto preparado en `data/processed/modelo_riesgo.joblib`.
+1. Crea una clave personal en OpenRouter y edita el `.env.f16demo` local: asigna `OPENROUTER_API_KEY` y cambia `FRAUDGUARD_LLM=on`.
+2. Recrea únicamente el API para que lea esa configuración:
 
-En la demo sintética base, los scores transaccionales son fixtures y no predicciones del
-HistGradientBoosting entrenado. El modelo HGB se entrena/registra cuando existe el histórico IEEE-CIS
-preparado de acuerdo con su licencia; el artefacto de datos/modelo no se incluye en esta RC.
+   ```bash
+   docker compose -p fraudguard-f16-demo --env-file .env.f16demo \
+     -f docker-compose.yaml -f docker-compose.f16-demo.yaml \
+     up -d --no-deps api
+   ```
 
-### Frontend y extensiones analíticas
+Esto habilita capacidades según los flags, roles y límites configurados; **no inicia inferencias automáticamente**. Una pregunta enviada por Investigator o el inicio explícito de un Resolution generativo sí puede consumir presupuesto. Mantén el secreto fuera del navegador y del repositorio. `/health` informa la configuración, no confirma disponibilidad del proveedor.
 
-El frontend React y las perspectivas analíticas de la demo tienen instrucciones en
-[`docs/frontend.md`](docs/frontend.md). Ese Compose usa proyecto, credenciales, puertos y volúmenes
-propios, separados de la instalación base. Investigator es un espacio evidence-first de solo lectura
-con MCP y Analytical Context Memory. Resolution genera recomendaciones en Shadow Mode, admite Human
-Review y procesa casos elegibles en batches con límites globales por ejecución. Configuration y AI
-Governance exponen configuración versionada, auditoría y métricas persistidas. La exportación HTML
-funciona offline para los turnos presentes en la sesión; no reconstruye transcripciones no persistidas.
+### API base sin frontend
 
-El repositorio incluye capacidades experimentales separadas del flujo operativo: Fraud DNA
-(perfilamiento longitudinal), Fraud Network (relaciones heterogéneas), Investigator (consulta de solo
-lectura mediante MCP) y Fraud Memory (recuperación documental local). En el Compose base permanecen
-apagadas por defecto; sus fuentes, contratos y limitaciones se documentan en
-[`docs/fraud_memory.md`](docs/fraud_memory.md) y [`docs/investigator_copilot.md`](docs/investigator_copilot.md).
-El entorno F16 de demostración puede habilitarlas solo dentro de sus bases y fixtures aislados. Ninguna
-de estas capacidades experimentales modifica las reglas operativas ni demuestra rendimiento sobre
-fraude real.
+El Compose base sirve para levantar API, PostgreSQL, Airflow y MLflow sin el overlay de demo. `scripts/prepare_environment.py` genera `.env` seguro con LLM apagado; luego usa `docker compose config --quiet` y `docker compose up -d --build`. Revisa puertos y perfiles en [docker-compose.yaml](docker-compose.yaml) y [`.env.example`](.env.example). Para la experiencia de los workspaces usa el Quick Start de F16 anterior.
 
-### Datos
+## Stack tecnológico
 
-- **Sin datos de Kaggle:** la API usa la demo sintética versionada en `demo/data/` (15 cortes ficticios,
-  perfiles y scores precalculados). Sirve para reproducir el flujo con casos y entidades sintéticas;
-  sus resultados no demuestran rendimiento predictivo en datos reales.
-- **Dataset integrado:** `data/synthetic/unified_fraud_v1_2/` contiene cortes sintéticos de 27, 95 y
-  200 casos, 600 días de eventos, manifiestos de lineage y hashes. `evaluation_reserved/ground_truth.csv`
-  es solo para evaluación posterior y no se consume en el flujo operacional. El validador integrado
-  también abre las etiquetas; ejecútalo únicamente después de congelar recomendaciones, al iniciar la
-  evaluación experimental:
+| Capa | Tecnologías |
+|---|---|
+| Backend/API | Python, FastAPI, Pydantic, SQLAlchemy |
+| Persistencia | PostgreSQL para el producto y Airflow; SQLite en pruebas aisladas |
+| Interfaz | React, TypeScript, Vite, TanStack Query, Recharts |
+| Orquestación | Apache Airflow y Docker Compose |
+| Modelos y observabilidad | HistGradientBoosting/HGB (requiere artefacto/datos aparte), MLflow |
+| Asistencia generativa | LangChain, OpenRouter y MCP local, detrás de límites y autorización |
+| Validación | pytest, fixtures sintéticos y pruebas de navegador con Playwright |
 
-  ```bash
-  docker compose build api
-  docker run --rm --network none -e PYTHONPATH=/app/src -e FRAUDGUARD_LLM=off \
-    -v "$PWD:/app:ro" -w /app fraudguard-ops/api:1.0.0 \
-    python scripts/validate_unified_synthetic_dataset.py --dataset data/synthetic/unified_fraud_v1_2
-  ```
+Las dependencias están fijadas en [`docker/api/requirements.txt`](docker/api/requirements.txt) y [`frontend/package-lock.json`](frontend/package-lock.json).
 
-  La generación desde seed `20261207` se documenta en
-  [`data/synthetic/unified_fraud_v1_2/README.md`](data/synthetic/unified_fraud_v1_2/README.md).
-  El validador también lee ground truth; no lo ejecutes hasta congelar recomendaciones.
-- **Con IEEE-CIS (Kaggle):** descargar `train_transaction.csv.zip` y `train_identity.csv.zip` de
-  https://www.kaggle.com/competitions/ieee-fraud-detection/data y preparar los datos:
+## Estructura y documentación
 
-  ```bash
-  python3 -m venv .venv && .venv/bin/pip install -r docker/api/requirements.txt
-  .venv/bin/python scripts/extract_data.py ~/Downloads/train_transaction.csv.zip ~/Downloads/train_identity.csv.zip
-  PYTHONPATH=src .venv/bin/python -m fraudguard.data_prep      # ~3 min, ~4 GB RAM
-  ```
-
-  Esto genera `data/processed/` (base histórica, listas, modelo), `data/reports/` (131 cortes simulados)
-  y `data/ground_truth/`. Los datos no se versionan, por la licencia de la competencia.
-
-### LLM (opcional)
-
-El modo inicial recomendado es `FRAUDGUARD_LLM=off`: las decisiones se resuelven por reglas/modelo
-local cuando corresponde y la zona gris se escala a revisión humana; la narrativa usa la plantilla
-determinista. Para una prueba autorizada se configura una clave individual en `OPENROUTER_API_KEY` y
-se habilita explícitamente `FRAUDGUARD_LLM=on` en `.env`. Eso no inicia solicitudes por sí solo: cada
-función requiere acción autenticada y validación server-side. Modelos, límites, ZDR y guardrails se
-configuran en `.env.example`. `/health` informa el estado configurado, pero no garantiza disponibilidad
-del proveedor externo.
-
-## Demo
-
-Los DAGs de una instalación nueva se crean pausados. Para procesar la demo sintética, activa
-`fraudguard_cortes` deliberadamente y dispara una ejecución manual:
-
-```bash
-docker compose exec airflow-scheduler airflow dags unpause fraudguard_cortes
-docker compose exec airflow-scheduler airflow dags trigger fraudguard_cortes -c '{"n_cortes": 3}'
-./scripts/estado_demo.sh
+```text
+src/fraudguard/       lógica de negocio, agentes, API, Investigator y Resolution
+frontend/             aplicación React y workspaces
+config/               reglas y configuración declarativa
+dags/                 DAGs de Airflow
+data/synthetic/       dataset unificado y manifiestos sintéticos
+demo/data/            fixtures de demostración determinista
+knowledge/            corpus de Fraud Memory
+scripts/              setup, generación, importación y validación
+tests/                pruebas de contratos, políticas, persistencia y seguridad
+docs/                 guías, decisiones, evidencia curada y release notes
 ```
 
-`estado_demo.sh` consulta salud, corridas y últimos cortes. Para explorar alertas, informes, historial,
-métricas o registrar una revisión, abre `http://127.0.0.1:8001/docs`, pulsa **Authorize** e introduce
-un token de analista o administrador de tu `.env`. La identidad se deriva del bearer token; el payload
-de revisión no admite elegir el nombre del analista. Al terminar una demo manual, vuelve a pausar el
-DAG:
+- [DECISIONES.md](DECISIONES.md): decisiones técnicas y contexto histórico.
+- [docs/frontend.md](docs/frontend.md): entorno frontend aislado y datos de demo.
+- [docs/frontend_api_contracts.md](docs/frontend_api_contracts.md): contratos de interfaz/API.
+- [docs/investigator_copilot.md](docs/investigator_copilot.md): scope, herramientas MCP, contexto y límites de Investigator.
+- [docs/resolution_workspace.md](docs/resolution_workspace.md) y [docs/resolution_analytics.md](docs/resolution_analytics.md): Resolution, filtros, métricas y Human Review.
+- [docs/fraud_memory.md](docs/fraud_memory.md): corpus, indexación y retrieval.
+- [docs/f16-final-operations.md](docs/f16-final-operations.md): Human Review, AI Governance y Configuration.
+- [docs/evidence/f16_release_candidate_evidence.md](docs/evidence/f16_release_candidate_evidence.md): resultados verificables y limitaciones.
+- [docs/release-notes/v1.0.0-rc.1.md](docs/release-notes/v1.0.0-rc.1.md): alcance de esta RC.
+- [AGENTS.md](AGENTS.md) y [CLAUDE.md](CLAUDE.md): instrucciones reproducibles para agentes de desarrollo.
+- [Revisión de licencias de terceros](docs/THIRD_PARTY_LICENSE_REVIEW.md): avisos y dependencias.
 
-```bash
-docker compose exec airflow-scheduler airflow dags pause fraudguard_cortes
-```
+## Limitaciones y trabajo pendiente
 
-## Endpoints
+- El artefacto HGB preentrenado no está incluido. Los scores de la demostración unificada son fixtures sintéticos, no salidas del HGB.
+- Los datos sintéticos permiten probar contratos y flujos; no demuestran desempeño sobre fraude real ni reemplazan validación con datos autorizados.
+- Los runs generativos pueden terminar `PARTIAL` por presupuesto, deadline o límites del run. El procesamiento multibatch mantiene esos límites globales.
+- Fraud DNA, Network Intelligence y Fraud Memory son análisis experimentales; no equivalen a dictámenes ni probabilidad de fraude. La disponibilidad depende de compatibilidad temporal y lineage.
+- La exportación HTML solo incluye los turnos disponibles en la sesión; el historial de texto completo no siempre se persiste.
+- No se verificó disponibilidad live de OpenRouter en la instalación limpia; el modo determinista no requiere ese proveedor.
+- La instalación limpia de esta RC se validó en macOS ARM64; AMD64 no tuvo una validación limpia independiente.
+- El bundle frontend supera la advertencia de tamaño de 500 kB de Vite.
+- El repositorio no incluye una licencia abierta del código. Revisa los derechos y licencias de terceros antes de redistribuir componentes.
 
-| Método | Ruta | Qué hace |
-|---|---|---|
-| GET | `/health` | Base, MLflow, LLM y versión del modelo de riesgo; `degradado` con motivos |
-| GET | `/bandeja` | Cortes que dejó la plataforma de monitoreo y si ya se procesaron |
-| POST | `/cortes/siguiente` | Procesa el siguiente corte pendiente (lo llama Airflow) |
-| POST | `/cortes/bandeja/{archivo}` | Procesa un corte específico de la bandeja |
-| POST | `/cortes` | Sube un CSV de corte y lo procesa (422 si el archivo es inválido) |
-| GET | `/alertas`, `/alertas/{run_id}` | Cortes procesados; detalle con casos priorizados |
-| GET | `/alertas/{run_id}/informe` | Informe ejecutivo en Markdown |
-| GET | `/clientes/{cliente_id}/casos` | Historial del cliente en todos los cortes, con decisiones del analista |
-| POST | `/alertas/{run_id}/revision` | Revisión del analista (etiquetas) |
-| GET | `/metricas` · POST `/metricas/registrar` | KPIs; foto de los KPIs en MLflow |
-| POST | `/modelo/recargar` | Vuelve a leer el campeón del Model Registry |
-| POST | `/investigations` | Investigación MCP de solo lectura (deshabilitada por defecto) |
-| POST | `/fraud-memory/search` | Recuperación documental autenticada (deshabilitada por defecto) |
+Oportunidades de mejora incluyen incorporar artefactos de modelo redistribuibles con licencia compatible, ampliar la persistencia de conversaciones y optimizar la división del bundle. No forman parte del alcance de esta RC.
 
-Todas las rutas salvo `/health` requieren autenticación. Las rutas administrativas, de Airflow y de
-analista aplican roles distintos; consulta `src/fraudguard/api.py` y `src/fraudguard/auth.py` para el
-mapa exacto de permisos.
+## Autoría, atribuciones y derechos
 
-## Pruebas
+FraudGuard Ops es un proyecto académico de Product Development, Universidad Galileo, 2026, desarrollado por un equipo de cuatro integrantes. Se preservan el historial Git y las atribuciones de autor existentes; la autoría colectiva no reasigna contribuciones individuales. Según el registro de publicación, no se atribuye por inferencia una identidad Git al cuarto integrante.
 
-```bash
-docker compose build api
-docker run --rm --network none --tmpfs /app/informes:rw,nosuid,nodev,size=16m,mode=1777 \
-  -v "$PWD/docker-compose.yaml:/app/docker-compose.yaml:ro" -v "$PWD/dags:/app/dags:ro" \
-  -e FRAUDGUARD_LLM=off -e OPENROUTER_API_KEY= \
-  -e FRAUDGUARD_HASH_SALT=git02-tests-only-hmac-salt-do-not-reuse-0001 \
-  -e FRAUDGUARD_API_TOKEN_ANALISTA=git02-test-analyst-token-not-for-use-0001 \
-  -e FRAUDGUARD_API_TOKEN_ADMIN=git02-test-admin-token-not-for-use-0001 \
-  -e FRAUDGUARD_API_TOKEN_AIRFLOW=git02-test-airflow-token-not-for-use-0001 \
-  -e FRAUDGUARD_LLM_MAX_CALLS_PER_RUN=20 -e FRAUDGUARD_LLM_MAX_HTTP_REQUESTS_PER_RUN=20 \
-  -e FRAUDGUARD_LLM_MAX_CONCURRENCY=4 -e FRAUDGUARD_INVESTIGATOR_MAX_OUTPUT_TOKENS=2000 \
-  fraudguard-ops/api:1.0.0 \
-  python -m pytest -q -p no:cacheprovider
-```
-
-El montaje temporal `/app/informes` evita modificar benchmarks históricos y `--network none` bloquea
-conexiones externas. Los valores `git02-test-*` son marcadores sintéticos de test, nunca credenciales
-válidas. Las pruebas deterministas usan datos sintéticos, proveedor LLM simulado y SQLite temporal. La prueba
-PostgreSQL real requiere habilitación explícita mediante `FRAUDGUARD_TEST_POSTGRES=1` y una base de
-prueba; no se ejecuta por defecto. El benchmark con proveedor LLM real es experimental y no forma
-parte de la regresión local.
-
-Las pruebas usan proveedores simulados y datos sintéticos; no miden precisión sobre fraude real. La
-evidencia curada, los resultados parciales y sus limitaciones están en [`docs/evidence/`](docs/evidence/).
-Para reproducir la UI aislada, sigue [`docs/frontend.md`](docs/frontend.md); no uses `down -v` si
-quieres conservar sus datos.
-
-## Estructura
-
-```
-src/fraudguard/
-  agents/          4 agentes con contrato Pydantic y herramientas permitidas
-  orchestrator.py  Ingesta → Auditor → Clasificador → Sintetizador (con spans de MLflow)
-  llm.py           LangChain + OpenRouter: salida estructurada, reintentos, respaldo, límite duro
-  risk_model.py    modelo de riesgo: campeón de MLflow → copia local → modelo de data_prep
-  audit.py         base del producto (SQLAlchemy: PostgreSQL / SQLite)
-  observabilidad.py trazas en MLflow que nunca bloquean la API
-  api.py           FastAPI
-  fraud_memory.py  Recuperación documental local (RAG, experimental y apagada por defecto)
-dags/              fraudguard_cortes (3 cortes/día) y fraudguard_monitoreo_diario
-config/rules.json  umbrales y pesos de reglas (calibrables sin tocar código)
-scripts/           registrar_modelo.py, evaluate.py, data_prep auxiliares, estado_demo.sh
-```
-
-La configuración, migración aislada, contrato y reproducción de Fraud Memory están en
-[docs/fraud_memory.md](docs/fraud_memory.md). RAG permanece apagado por defecto y no altera reglas,
-scores, categorías ni decisiones HITL.
-
-## Publicación académica y derechos
-
-El equipo autorizó publicar este repositorio como entrega académica. Ese permiso de publicación no
-concede una licencia abierta: no se añade MIT ni otra licencia al código del proyecto. Se preserva la
-autoría e historial Git original. El alcance y la autorización del equipo se registran en
-[`docs/PUBLICATION_PERMISSION.md`](docs/PUBLICATION_PERMISSION.md). Las dependencias de Python y npm
-mantienen sus licencias upstream; revisa ambos lockfiles y sus avisos antes de redistribuir binarios o
-paquetes. El resumen de metadatos y las obligaciones pendientes se describen en
-[`docs/THIRD_PARTY_LICENSE_REVIEW.md`](docs/THIRD_PARTY_LICENSE_REVIEW.md).
-
+El equipo autorizó la publicación académica del repositorio. **No se concede una licencia abierta ni se añade MIT u otra licencia al código del proyecto.** Las dependencias conservan sus licencias upstream. Consulta [la autorización de publicación](docs/PUBLICATION_PERMISSION.md) y la [revisión de licencias de terceros](docs/THIRD_PARTY_LICENSE_REVIEW.md) antes de reutilizar o redistribuir.
