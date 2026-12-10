@@ -669,6 +669,8 @@ def render_investigation_result(result: dict, context: dict, catalog: dict,
             result.get("answer", "No puedo responder esa solicitud.")), []
     tool_outputs = result.get("consulted_tools", [])
     investigation_id = result.get("investigation_id")
+    fallback_topics, unsupported_fallback_scope = _current_question_fallback_scope(
+        question, set(result.get("topics", [])))
     finding_cache: dict[str, dict | None] = {}
 
     def get_finding(ref: str) -> dict | None:
@@ -788,11 +790,12 @@ def render_investigation_result(result: dict, context: dict, catalog: dict,
             active_synthesis_limitations = set(result.get("synthesis_limitations", [])) - non_blocking_caveats
             deterministic_comparison_topics = {"CASE_COMPARISON", "CASE_EVIDENCE",
                 "RULE_FREQUENCY", "HITL_LOAD", "PRIORITY_DISTRIBUTION", "SCORE_DISTRIBUTION"}
-            if topics and topics <= deterministic_comparison_topics:
+            if (topics and topics <= deterministic_comparison_topics
+                    and fallback_topics and not unsupported_fallback_scope):
                 # The model may cite only examples from a complete selected-case comparison.
                 # Once its references pass validation, render the full server-computed scope so
                 # omitted cases do not disappear from an otherwise successful group analysis.
-                complete_comparison = _render_deterministic_focus(topics, tool_outputs, catalog,
+                complete_comparison = _render_deterministic_focus(fallback_topics, tool_outputs, catalog,
                     context, observed_refs, investigation_id=investigation_id)
                 if complete_comparison is not None and complete_comparison[0] == "ANSWERED":
                     result["validated_claims"] = []
@@ -803,7 +806,9 @@ def render_investigation_result(result: dict, context: dict, catalog: dict,
             if not accepted_claims:
                 # Only answer from a topic-specific local renderer using the exact
                 # consulted result; expose that generated claims were omitted.
-                local = _render_deterministic_focus(topics, tool_outputs, catalog,
+                if unsupported_fallback_scope:
+                    return insufficient
+                local = _render_deterministic_focus(fallback_topics, tool_outputs, catalog,
                     context, set(selected), investigation_id=investigation_id)
                 if local and (invalid_finding_claims or active_synthesis_limitations):
                     local = ("PARTIAL", local[1], local[2])
@@ -861,7 +866,9 @@ def render_investigation_result(result: dict, context: dict, catalog: dict,
             result["rendered_response_mode"] = "GENERATED_VERIFIED"
             return status, _bounded_investigation_response(narrative), findings
         # A failed/unavailable synthesis may fall back only to a matching, structured focus.
-        local = _render_deterministic_focus(topics, tool_outputs, catalog, context, set(selected),
+        if unsupported_fallback_scope:
+            return insufficient
+        local = _render_deterministic_focus(fallback_topics, tool_outputs, catalog, context, set(selected),
                                             investigation_id=investigation_id)
         if local is not None:
             result["validated_claims"] = []
@@ -889,6 +896,7 @@ def _investigator_topic_label(topic: str) -> str:
         "RISK_PROBABILITY": "probabilidad de riesgo",
         "RULE_COOCCURRENCE": "coincidencia entre reglas",
         "SCORE_DISTRIBUTION": "distribución de scores",
+        "SCORE_MAXIMUM": "score máximo",
         "RISK_GROUP_PROFILE": "perfil del grupo de riesgo",
         "RISK_GROUP_COMPARISON": "comparación de grupos de riesgo",
         "OTHER": "el tema adicional de la consulta, que no se pudo identificar con precisión",
@@ -924,11 +932,52 @@ def _finding_from_catalog(ref: str, catalog: dict,
         return None
 
 
+def _current_question_fallback_scope(question: str, planner_topics: set[str]) -> tuple[set[str], bool]:
+    """Use only explicit intent in the current turn for deterministic fallback.
+
+    Planner topics may include prior conversational context. Unknown dimensions and
+    predicates not represented by verified analytical evidence fail closed.
+    """
+    text = re.sub(r"\s+", " ", str(question or "").casefold()).strip()
+    if not text:
+        return set(planner_topics), False
+
+    has_rule_id = re.search(r"\br\s*[- ]?\d{1,2}\b", text) is not None
+    has_predicate = re.search(
+        r"(?:>=|<=|>|<|mayor(?:es)? que|superior(?:es)? a|menor(?:es)? que|por encima de)", text) is not None
+    # The current aggregate tools support score filters but not rule-ID predicates.
+    if has_rule_id and has_predicate:
+        return set(), True
+    if re.search(r"\b(clientes? únicos?|clientes? distintos?|cantidad de clientes|número de clientes)\b", text):
+        return set(), True
+
+    topics: set[str] = set()
+    if re.search(r"\b(score|scores|puntaje|puntajes)\b", text):
+        maximum_requested = re.search(
+            r"\b(máximo|máxima|mayor|más alto|más alta|highest|max)\b", text) is not None
+        distribution_requested = re.search(
+            r"\b(distribución|distribuir|histograma|media|mediana|promedio|percentil)\b", text) is not None
+        if maximum_requested:
+            topics.add("SCORE_MAXIMUM")
+        if distribution_requested or not maximum_requested:
+            topics.add("SCORE_DISTRIBUTION")
+    if re.search(r"\b(frecuencia|frecuencias|más frecuentes?|más comunes?|reglas activadas|conteo de reglas|reglas por caso)\b", text):
+        topics.add("RULE_FREQUENCY")
+
+    if re.search(r"\b(distribución|frecuencia|score|puntaje|cliente|clientes)\b", text) and not topics:
+        return set(), True
+    return topics, not bool(topics)
+
+
 def _render_deterministic_analytics(topics: set[str], by_tool: dict, catalog: dict,
                                     context: dict, selected_refs: set[str],
                                     investigation_id: str | None):
-    """Question-specific factual fallback for verified population aggregates only."""
+    """Render all requested analytical dimensions from verified results, never first-match only."""
+    rendered_texts: list[str] = []
+    findings: list[dict] = []
+    covered: set[str] = set()
     for tool in sorted(ANALYTICAL_TOOL_NAMES):
+        tool_covered: set[str] = set()
         data = by_tool.get(tool)
         if not isinstance(data, dict) or not verify_analytical_result(
                 tool, data, context.get("evidence_namespace", "")):
@@ -951,6 +1000,7 @@ def _render_deterministic_analytics(topics: set[str], by_tool: dict, catalog: di
             else:
                 text = (f"No hay reglas activadas en el grupo de {data['group_count']} casos. "
                         f"[evidencia {ref}]")
+            tool_covered.add("RULE_FREQUENCY")
         elif tool == "get_risk_group_profile" and topics & {
                 "RISK_GROUP_PROFILE", "PRIORITIZATION", "PRIORITY_DISTRIBUTION", "HITL_LOAD"}:
             hitl, score = data.get("human_review", {}), data.get("model_score", {})
@@ -1026,18 +1076,36 @@ def _render_deterministic_analytics(topics: set[str], by_tool: dict, catalog: di
             text = (f"En los {eligible_cases} casos{coverage_note}, estas reglas coincidieron: {text} "
                     "Es una comparación descriptiva de una muestra pequeña; no demuestra causalidad ni fraude. "
                     f"[evidencia {ref}]")
-        elif tool == "get_score_distribution" and "SCORE_DISTRIBUTION" in topics:
+        elif tool == "get_score_distribution" and topics & {"SCORE_DISTRIBUTION", "SCORE_MAXIMUM"}:
             dist = data.get("distribution", {})
-            text = (f"{data['metric']}: disponible={dist.get('available')}, faltantes={dist.get('missing')}, "
-                f"media={dist.get('mean')}, mediana={dist.get('median')}, "
-                f"P25={dist.get('quartiles', {}).get('p25')}, P75={dist.get('quartiles', {}).get('p75')}, "
-                f"IQR={dist.get('iqr')}. No es una probabilidad calibrada. [evidencia {ref}]")
+            if "SCORE_MAXIMUM" in topics:
+                if dist.get("maximum") is None:
+                    continue
+                text = (f"El score máximo de {data['metric']} es {dist['maximum']} "
+                    f"({dist.get('available')} scores disponibles; {dist.get('missing')} faltantes). "
+                    f"No es una probabilidad calibrada. [evidencia {ref}]")
+                tool_covered.add("SCORE_MAXIMUM")
+            else:
+                text = (f"{data['metric']}: disponible={dist.get('available')}, faltantes={dist.get('missing')}, "
+                    f"mínimo={dist.get('minimum')}, máximo={dist.get('maximum')}, media={dist.get('mean')}, "
+                    f"mediana={dist.get('median')}, P25={dist.get('quartiles', {}).get('p25')}, "
+                    f"P75={dist.get('quartiles', {}).get('p75')}, IQR={dist.get('iqr')}. "
+                    f"No es una probabilidad calibrada. [evidencia {ref}]")
+                tool_covered.add("SCORE_DISTRIBUTION")
         else:
             continue
         finding = _finding_from_catalog(ref, catalog, investigation_id)
         if finding is not None:
-            return "ANSWERED", _bounded_investigation_response(text), [finding]
-    return None
+            rendered_texts.append(text)
+            findings.append(finding)
+            covered.update(tool_covered)
+    if not covered:
+        return None
+    status = "ANSWERED" if topics <= covered else "PARTIAL"
+    if status == "PARTIAL":
+        missing = ", ".join(_investigator_topic_label(topic) for topic in sorted(topics - covered))
+        rendered_texts.append(f"No encontré evidencia suficiente para responder sobre: {missing}.")
+    return status, _bounded_investigation_response(" ".join(rendered_texts)), findings
 
 
 def _render_deterministic_focus(topics: set[str], tool_outputs: list[dict],
